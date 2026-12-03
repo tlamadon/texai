@@ -296,6 +296,10 @@ class TurnController:
         answer = parse_answer(outcome.text) if not outcome.error else None
         where = f"{passage.file}:{passage.start}"
         request = (selection.instruction or "").strip()
+        if answer is not None and selection.answerOnly and answer.kind in ("edit", "versions"):
+            # A question was asked: whatever came back, nothing is put in place.
+            said = answer.note or "It came back with an edit instead of an answer."
+            answer.kind, answer.text = "reply", f"{said} (Not applied: this was a question.)"
         if answer is not None and answer.kind == "edit":
             try:
                 apply_edit(self.config, passage, answer.text)

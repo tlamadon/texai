@@ -1535,12 +1535,24 @@ body.offer-in-bar .ask-button { display: none; }
   padding-top: 6px;
   border-top: 1px solid var(--panel-border);
 }
-.ask-bar { display: flex; align-items: center; gap: 6px; }
-.ask-hint { flex: 1; min-width: 0; color: var(--muted); font-size: 11px; }
+/* One row; on a screen too narrow for it, Send drops to a second row rather
+   than a mode being cut off. The hint is what gives way first. */
+.ask-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+/* One line, always: cut short before it costs the box a second one. */
+.ask-hint {
+  flex: 1;
+  min-width: 0;
+  color: var(--muted);
+  font-size: 11px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 .ask-bar button { font-size: 11px; padding: 2px 10px; }
 
 /* auto · best · ×3: how many versions to ask for, one compact switch. */
 .ask-mode {
+  flex: none;
   display: flex;
   border: 1px solid var(--panel-border);
   border-radius: 4px;

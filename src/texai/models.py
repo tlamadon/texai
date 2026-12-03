@@ -96,6 +96,8 @@ class SelectionRef(BaseModel):
     # How many versions the user wants: 1 is "just make the best edit", more is
     # "offer that many to pick from", none leaves it to the agent.
     alternatives: int | None = Field(default=None, ge=1, le=4)
+    # A question about the passage: an answer is wanted, and no edit.
+    answerOnly: bool | None = None
 
     @field_validator("file")
     @classmethod

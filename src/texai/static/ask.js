@@ -35,7 +35,7 @@ import { micButton, stopDictation } from './speech.js';
 const IS_MAC = navigator.platform.toUpperCase().includes('MAC');
 const MAX_QUOTE = 90; // characters of the passage quoted at the top of the box
 const MAX_RECTS = 200;
-const BOX_WIDTH = 380; // px
+const BOX_WIDTH = 420; // px: room for the four modes, the hint and Send on one line
 const OPTION_WIDTH = 260; // px per version, when the box shows versions to pick
 const MODE_KEY = 'texai:ask-mode';
 
@@ -45,6 +45,7 @@ const MODES = [
   { mode: 'auto', label: 'auto', alternatives: null, title: 'Let the agent decide: one edit, or versions to pick from when there are several good ones' },
   { mode: 'best', label: 'best', alternatives: 1, title: 'Just make the best edit' },
   { mode: 'three', label: '×3', alternatives: 3, title: 'Propose three versions to pick from' },
+  { mode: 'ask', label: 'ask', alternatives: null, answerOnly: true, title: 'A question about the passage: an answer, and nothing edited' },
 ];
 const GAP = 6; // px between the passage and what hangs off it
 
@@ -152,6 +153,25 @@ export class PageAsk {
     });
     if (onEdit) container.append(this.editButton);
 
+    // The passage onto the chat's next message, as a Cmd/Ctrl-click puts it:
+    // for a request that takes more words, or more passages, than the box here.
+    this.attachButton = el('button', 'ask-button comment-button');
+    this.attachButton.type = 'button';
+    this.attachButton.title = `Add this to your next message in the chat (${IS_MAC ? 'Cmd' : 'Ctrl'}-click does the same)`;
+    this.attachButton.innerHTML =
+      '<svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true"><path fill="none" ' +
+      'stroke="currentColor" stroke-width="1.6" stroke-linecap="round" d="M8 3.5v9M3.5 8h9"/></svg>';
+    this.attachButton.hidden = true;
+    this.attachButton.addEventListener('mousedown', (event) => event.preventDefault());
+    this.attachButton.addEventListener('click', () => {
+      const passage = this.offer;
+      if (!passage) return;
+      this._hideOffer();
+      window.getSelection()?.removeAllRanges();
+      this.onAttach?.(passage);
+    });
+    if (onAttach) container.append(this.attachButton);
+
     // On a touch screen, or a narrow one, the three small buttons by the
     // passage become a bar along the bottom: big enough for a thumb, with
     // names, and with what a modifier-click would have done.
@@ -216,6 +236,7 @@ export class PageAsk {
           event.target === this.button ||
           event.target === this.editButton ||
           this.commentButton.contains(event.target) ||
+          this.attachButton.contains(event.target) ||
           this.bar.contains(event.target)
         ) {
           return;
@@ -283,6 +304,7 @@ export class PageAsk {
     this.button.hidden = !canAsk;
     this.commentButton.hidden = !canComment;
     this.editButton.hidden = true;
+    this.attachButton.hidden = !this.onAttach;
     this._placeButton();
     this._syncBar();
   }
@@ -302,6 +324,7 @@ export class PageAsk {
     this.button.hidden = !canAsk;
     this.commentButton.hidden = !canComment;
     this.editButton.hidden = !canEdit;
+    this.attachButton.hidden = !this.onAttach;
     // The buttons sit by the icon, between two lines; lighting the block up
     // says which one they are for.
     this.offerMarks = (passage.source?.rects || []).map((rect) => {
@@ -374,6 +397,7 @@ export class PageAsk {
     this.button.hidden = true;
     this.commentButton.hidden = true;
     this.editButton.hidden = true;
+    this.attachButton.hidden = true;
     this._syncBar();
   }
 
@@ -412,7 +436,7 @@ export class PageAsk {
         height: `${spot.height}px`,
       });
     }
-    for (const button of [this.button, this.commentButton, this.editButton]) {
+    for (const button of [this.button, this.commentButton, this.editButton, this.attachButton]) {
       button.style.left = `${x}px`;
       button.style.top = `${y}px`;
       if (!button.hidden) x += 26;
@@ -540,6 +564,7 @@ export class PageAsk {
             selectedText: passage.text,
             instruction: request,
             alternatives: MODES.find((m) => m.mode === this.mode)?.alternatives ?? null,
+            answerOnly: MODES.find((m) => m.mode === this.mode)?.answerOnly ?? null,
           },
         ],
       });
@@ -750,6 +775,11 @@ export class PageAsk {
     for (const button of this.ask.modes.children) {
       button.setAttribute('aria-checked', String(button.dataset.mode === this.mode));
     }
+    // The box says what it will do with what is typed.
+    const asking = !!MODES.find((m) => m.mode === this.mode)?.answerOnly;
+    this.ask.input.placeholder = asking
+      ? 'Ask a question about this passage. Nothing will be edited.'
+      : 'What should change here? Or ask about it.';
   }
 
   _setState(state) {

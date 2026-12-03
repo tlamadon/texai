@@ -2203,8 +2203,8 @@ if (canLocate) {
 
     const modes = await cdp.json(`[...document.querySelectorAll('.ask-box .ask-mode button')]
       .map(b => [b.textContent, b.getAttribute('aria-checked')])`);
-    check('the box offers auto · best · ×3, one of them on',
-      modes.map(([label]) => label).join() === 'auto,best,×3' &&
+    check('the box offers auto · best · ×3 · ask, one of them on',
+      modes.map(([label]) => label).join() === 'auto,best,×3,ask' &&
         modes.filter(([, on]) => on === 'true').length === 1,
       JSON.stringify(modes));
 

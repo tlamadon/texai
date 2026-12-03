@@ -227,13 +227,18 @@ done:
 - **It only answered** — *is this sentence clear?* — the answer stays in the box
   until **Esc**, with **Open in chat** for the whole turn.
 
-The small **auto · best · ×3** switch in the box says how many versions you
-want. *auto* leaves it to the agent, which offers versions only when a request
+The small **auto · best · ×3 · ask** switch in the box says what you want
+back. *auto* leaves it to the agent, which offers versions only when a request
 has more than one good answer (*a better title*, *tighten this*) and edits
 directly otherwise; *best* asks for one edit, made directly; *×3* asks for three
-versions to pick from. The switch keeps its setting from one request to the
-next. The versions also stay in the turn's chat card, so you can still pick one
+versions to pick from; *ask* is a question about the passage, answered in the
+box with nothing edited (an edit that comes back anyway is not applied). The
+switch keeps its setting from one request to the next. The versions also stay in the turn's chat card, so you can still pick one
 after closing the box.
+
+Beside the ✦ and the comment button there is a third, **+**: it puts the
+selected passage on the chat's next message, as a Cmd/Ctrl-click does, for a
+request that takes more words or more passages than the box on the page.
 
 Offering costs nothing: the file is untouched until you pick. To decide later
 instead, **Keep as proposal** under the versions writes them into the source as

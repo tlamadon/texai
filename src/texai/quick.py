@@ -192,7 +192,12 @@ def compose_quick_prompt(passage: Passage, selection: SelectionRef) -> str:
     elif selection.word:
         parts.append(f'The user pointed at the word: "{selection.word}"')
     parts.append(f"Request: {(selection.instruction or '').strip()}")
-    if selection.alternatives == 1:
+    if selection.answerOnly:
+        parts.append(
+            "Wanted: an answer only, as a <reply>. This is a question about the "
+            "passage: do not return an edit or versions."
+        )
+    elif selection.alternatives == 1:
         parts.append("Wanted: a single edit.")
     elif selection.alternatives:
         parts.append(f"Wanted: {selection.alternatives} versions to choose from.")

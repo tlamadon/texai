@@ -124,7 +124,12 @@ def _format_selection(index: int, selection: SelectionRef, slide: str = "") -> s
         lines.append(f"    PDF page: {selection.page}")
     if selection.instruction:
         lines.append(f"    Request: {selection.instruction}")
-    if selection.alternatives == 1:
+    if selection.answerOnly:
+        lines.append(
+            "    Wanted: an answer only. This is a question about the passage: "
+            "do not edit any file and do not offer versions"
+        )
+    elif selection.alternatives == 1:
         lines.append("    Wanted: your single best edit, made directly (no offer_options)")
     elif selection.alternatives:
         lines.append(

@@ -212,3 +212,26 @@ def test_the_slide_itself_is_a_passage(config: AppConfig):
     whole = SelectionRef(file="sections/talk.tex", line=1, instruction="cut to one point")
     passage = find_passage(config, whole)
     assert (passage.start, passage.end) == (1, 7)
+
+
+def test_a_question_is_asked_for_an_answer_and_no_edit(config: AppConfig):
+    question = ask(instruction="what does this assume?").model_copy(update={"answerOnly": True})
+    prompt = compose_quick_prompt(find_passage(config, question), question)
+    assert "answer only" in prompt and "do not return an edit" in prompt
+
+
+async def test_an_edit_that_answers_a_question_is_not_applied(config: AppConfig):
+    """Ask mode is a promise that nothing changes, whatever comes back."""
+    bus = EventBus()
+    agent = ScriptedAgent(bus, [])
+    agent.running = False
+    quick = ScriptedQuick(["<edit>\nAlpha, then beta.\n</edit>\n<note>Merged them.</note>"])
+    controller = TurnController(config, bus, agent, quick=quick)
+    before = (config.root / "sections" / "model.tex").read_text()
+
+    question = ask(instruction="is this clear?").model_copy(update={"answerOnly": True})
+    turn = await run(controller, question)
+
+    assert turn.status == "answered"
+    assert "Not applied" in turn.agent_text
+    assert (config.root / "sections" / "model.tex").read_text() == before
