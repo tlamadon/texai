@@ -1207,6 +1207,30 @@ button.toggle.active {
 .inline-edit-status.err { color: var(--err); white-space: normal; }
 .inline-edit-status.busy { color: var(--warn); }
 .inline-edit-bar button { font-size: 11px; padding: 2px 8px; }
+/* Taking in the sentence before or after: a small button astride the edge the
+   text will arrive at. */
+.inline-edit { --grow-size: 18px; }
+.inline-edit-grow {
+  position: absolute;
+  left: 50%;
+  z-index: 4;
+  width: 26px;
+  height: var(--grow-size);
+  margin-left: -13px;
+  padding: 0;
+  border: 1px solid var(--accent);
+  border-radius: 9px;
+  background: #fff;
+  color: var(--accent);
+  font: 12px/1 system-ui, sans-serif;
+  cursor: pointer;
+}
+.inline-edit-grow:hover { background: var(--accent); color: #fff; }
+.inline-edit-grow[hidden] { display: none; }
+.inline-edit-grow.up { top: calc(var(--grow-size) / -2 - 1px); }
+/* In the flow under the text, so it rides down as the box grows. */
+.inline-edit-grow.down { position: relative; display: block; left: auto; margin: 2px auto -4px; }
+.inline-edit.saving .inline-edit-grow { display: none; }
 /* How much of the passage the box holds, and what of it is folded away. */
 .inline-edit-switch {
   display: flex;

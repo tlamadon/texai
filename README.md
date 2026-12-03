@@ -761,6 +761,18 @@ neighbours. The bar under the box switches between **line**, **sentence** and
 **paragraph**, and the choice is kept for the next edit. An edit in progress
 stays in the piece it was made in: save or cancel before switching.
 
+To merge a sentence with the one beside it, take the neighbour in: the **↑** on
+the box's top edge adds the sentence before, the **↓** under the text the one
+after (a source line each, in line scope). **Backspace** at the very start of
+the box and **Delete** at the very end do the same, once per press. What has
+been typed stays, so this works in the middle of an edit, and **undo** gives
+the sentence back. An annotation line counts as a step of its own.
+
+It does not stop at the paragraph: at its edge the next step takes the first
+sentence across, from the paragraph before or after, together with the blank
+line between them. Delete that blank line and the two paragraphs are one. It
+stops at the ends of the document's body.
+
 What the page does not show is folded away, so the box reads like the page:
 texai's own annotations (`%@` lines, `%#` markers) and LaTeX comments each
 shrink to a small chip, `%@` or `%`, with the text in its tooltip. Nothing is

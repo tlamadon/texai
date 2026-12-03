@@ -55,6 +55,9 @@ function piece(para, from, to) {
     head: text.slice(lineStart, from),
     tail: text.slice(to, lineEnd),
     text: text.slice(from, to),
+    // Where it is in the paragraph, to grow from (see InlineEditor.grow).
+    from,
+    to,
   };
 }
 
@@ -78,7 +81,11 @@ const ABBREVIATION = /(?:\b(?:e\.g|i\.e|cf|vs|etc|al|Fig|Eq|Sec|Tab|resp|approx)
  */
 export function sentenceSpan(text, index, ch) {
   const [lineFrom, lineTo] = lineSpan(text, index);
-  const at = Math.min(lineTo, lineFrom + Math.max(0, ch));
+  return sentenceSpanAt(text, Math.min(lineTo, lineFrom + Math.max(0, ch)));
+}
+
+/** The same, for the sentence at character `at` of the text. */
+function sentenceSpanAt(text, at) {
   // Walls: the stretches no sentence runs across.
   let low = 0;
   let high = text.length;
@@ -89,6 +96,10 @@ export function sentenceSpan(text, index, ch) {
       if (end < at) low = Math.min(text.length, end + 1);
       else if (offset > at) high = Math.min(high, Math.max(0, offset - 1));
       else return [offset, end]; // the click is on the comment itself
+    } else if (!line.trim()) {
+      // The gap between two paragraphs: no sentence runs across it either.
+      if (end < at) low = Math.min(text.length, end + 1);
+      else if (offset > at) high = Math.min(high, Math.max(0, offset - 1));
     }
     offset = end + 1;
   }
@@ -107,6 +118,29 @@ export function sentenceSpan(text, index, ch) {
   const marker = /^[ \t]*%#\S+/.exec(text.slice(to, high));
   if (marker) to += marker[0].length;
   return [from, Math.max(from, to)];
+}
+
+/**
+ * Where a piece [from, to) of a paragraph's text reaches once the unit beside
+ * it is taken in: the sentence (or comment line) before or after it, or with
+ * `unit` 'line' the source line. Null when there is nothing more that way.
+ */
+export function grown(text, from, to, direction, unit) {
+  if (direction === 'up') {
+    let last = from;
+    while (last > 0 && /\s/.test(text[last - 1])) last--;
+    if (last === 0) return null;
+    if (unit === 'line') return [text.lastIndexOf('\n', last - 1) + 1, to];
+    return [Math.min(sentenceSpanAt(text, last - 1)[0], last - 1), to];
+  }
+  let first = to;
+  while (first < text.length && /\s/.test(text[first])) first++;
+  if (first >= text.length) return null;
+  if (unit === 'line') {
+    const next = text.indexOf('\n', first);
+    return [from, next === -1 ? text.length : next];
+  }
+  return [from, Math.max(sentenceSpanAt(text, first)[1], first + 1)];
 }
 
 const IS_MAC = navigator.platform.toUpperCase().includes('MAC');
@@ -255,6 +289,10 @@ export class InlineEditor {
       scope,
       pieces,
       boxes,
+      para,
+      pulls: [], // what grow() took in, to give back when it is undone
+      unpulled: [],
+      edge: { up: false, down: false }, // where the document's body ends
       state: 'editing',
       reloaded: false,
       settle: null,
@@ -266,6 +304,219 @@ export class InlineEditor {
     this._fold();
     this.place();
     this._putCursor(where);
+    this._watchPulls(this.session);
+  }
+
+  /* ---------------- taking in the sentence beside it ---------------- */
+
+  /** What grow() adds each time: a line in line scope, otherwise a sentence. */
+  _unit(s) {
+    return s.scope === 'line' ? 'line' : 'sentence';
+  }
+
+  /** Where the box would reach, grown that way; null when it cannot. */
+  _reach(s, direction) {
+    if (!s?.para || s.saved || s.state !== 'editing') return null;
+    return grown(s.para.text, s.from, s.to, direction, this._unit(s));
+  }
+
+  /**
+   * Take in the sentence (or line) before or after what the box holds, to
+   * merge with it or carry on into it. What has been typed stays: the text is
+   * added to the box, at the top or the bottom, and the box now stands for
+   * that much more of the paragraph. It stops at the paragraph's own edges.
+   */
+  async grow(direction) {
+    const s = this.session;
+    if (!s?.para || s.saved || s.state !== 'editing') return false;
+    let reach = this._reach(s, direction);
+    if (!reach) {
+      // The paragraph's own edge: the next step is into the one beside it.
+      if (!(await this._widen(s, direction)) || this.session !== s) return false;
+      reach = this._reach(s, direction);
+      if (!reach) return false;
+    }
+    const [from, to] = reach;
+    const text = s.para.text;
+    const up = direction === 'up';
+    const added = up ? text.slice(from, s.from) : text.slice(s.to, to);
+    const before = { from: s.from, to: s.to, original: s.original, box: s.box };
+    const { cm } = s;
+    const end = cm.posFromIndex(cm.getValue().length);
+    // An event of its own in the history, so one undo gives it back.
+    cm.replaceRange(added, up ? { line: 0, ch: 0 } : end, undefined, 'pull');
+    // The caret stays at the seam, where the two are to be joined.
+    const seam = up ? cm.posFromIndex(added.length) : end;
+    cm.setCursor(seam);
+    this._span(s, from, to, up ? added + s.original : s.original + added);
+    if (up) s.box = this._raised(s, added);
+    s.pulls.push({ direction, added, before, size: cm.historySize().undo });
+    s.unpulled = [];
+    this._afterSpan(s);
+    return true;
+  }
+
+  /**
+   * Take the paragraph before or after into what the box can reach, so two
+   * paragraphs can be merged: the blank lines between them come in with the
+   * first sentence across, to be deleted. Reads the file as it stands, and
+   * never leaves the document's body. False when there is nothing that way.
+   */
+  async _widen(s, direction) {
+    if (s.edge[direction] || s.widening) return false;
+    s.widening = true;
+    let lines;
+    try {
+      lines = (await getJSON(`/api/source?file=${encodeURIComponent(s.file)}`)).text.split('\n');
+    } catch (err) {
+      if (this.session === s) this._setStatus(err.message || String(err), 'err');
+      return false;
+    } finally {
+      s.widening = false;
+    }
+    if (this.session !== s || s.state !== 'editing') return false;
+    const { para } = s;
+    if (lines.slice(para.start - 1, para.end).join('\n') !== para.text) {
+      this._setStatus('The file has changed since this box opened; save or reopen it first.', 'err');
+      return false;
+    }
+    const blank = (i) => !lines[i].trim();
+    const frame = (first, last) =>
+      lines.slice(first, last + 1).some((line) => /\\(begin|end)\{document\}/.test(line));
+    if (direction === 'up') {
+      let last = para.start - 2; // the line above, counting from 0
+      while (last >= 0 && blank(last)) last--;
+      let first = last;
+      while (first > 0 && !blank(first - 1)) first--;
+      if (last < 0 || frame(first, last)) {
+        s.edge.up = true;
+        this._showGrow();
+        return false;
+      }
+      const text = lines.slice(first, para.end).join('\n');
+      const shift = text.length - para.text.length;
+      s.para = { ...para, start: first + 1, text };
+      // Everything measured from the paragraph's start has moved along.
+      const moved = [s, ...Object.values(s.pieces)];
+      for (const pull of [...s.pulls, ...s.unpulled]) moved.push(pull.before, pull.after);
+      for (const span of moved) {
+        if (!span) continue;
+        span.from += shift;
+        span.to += shift;
+      }
+      s.above = true; // the box may now rise past its paragraph's top
+      return true;
+    }
+    let first = para.end; // the line below, counting from 0
+    while (first < lines.length && blank(first)) first++;
+    let last = first;
+    while (last + 1 < lines.length && !blank(last + 1)) last++;
+    if (first >= lines.length || frame(first, last)) {
+      s.edge.down = true;
+      this._showGrow();
+      return false;
+    }
+    s.para = { ...para, end: last + 1, text: lines.slice(para.start - 1, last + 1).join('\n') };
+    return true;
+  }
+
+  /** The box now stands for characters [from, to) of its paragraph. */
+  _span(s, from, to, original) {
+    const { start, end, head, tail } = piece(s.para, from, to);
+    Object.assign(s, { from, to, start, end, head, tail, original });
+  }
+
+  /** The box, moved up to make room for lines added above it. */
+  _raised(s, added) {
+    const whole = s.boxes.paragraph;
+    const line = s.fontPt * 1.2;
+    // How many rendered lines that much source comes to, at this paragraph's rate.
+    const perLine = s.para.text.length / Math.max(1, whole.height / line);
+    const rise = Math.max(1, Math.round(added.length / Math.max(20, perLine))) * line;
+    const y = Math.max(s.above ? 0 : whole.y, s.box.y - rise);
+    return { ...s.box, y, height: s.box.height + (s.box.y - y) };
+  }
+
+  _afterSpan(s) {
+    this._setStatus(this._where(s), '');
+    this._fold();
+    this.place();
+    this._showGrow();
+    s.cm.focus();
+  }
+
+  /**
+   * Undo and redo reach back across grow(): when the text it added leaves the
+   * box that way, the box stands for the smaller piece again, and when it comes
+   * back, for the larger. Without this an undone sentence would be saved as
+   * deleted.
+   */
+  _watchPulls(s) {
+    s.cm.on('change', (cm, change) => {
+      if (this.session !== s) return;
+      const size = cm.historySize().undo;
+      if (change.origin === 'undo') {
+        while (s.pulls.length && size < s.pulls[s.pulls.length - 1].size) {
+          const pull = s.pulls.pop();
+          const after = { from: s.from, to: s.to, original: s.original, box: s.box };
+          this._span(s, pull.before.from, pull.before.to, pull.before.original);
+          s.box = pull.before.box;
+          s.unpulled.push({ ...pull, after });
+        }
+      } else if (change.origin === 'redo') {
+        while (s.unpulled.length && size >= s.unpulled[s.unpulled.length - 1].size) {
+          const pull = s.unpulled.pop();
+          this._span(s, pull.after.from, pull.after.to, pull.after.original);
+          s.box = pull.after.box;
+          s.pulls.push(pull);
+        }
+      } else if (change.origin !== 'pull') {
+        s.unpulled = [];
+        return;
+      } else {
+        return;
+      }
+      this._setStatus(this._where(s), '');
+      this.place();
+      this._showGrow();
+    });
+    // Backspace at the very start reaches for the sentence before, Delete at
+    // the very end for the one after: the keys already pressed to join two
+    // lines. Once per press, so holding one does not swallow the paragraph.
+    s.cm.on('keydown', (cm, event) => {
+      if (this.session !== s || event.repeat || cm.somethingSelected()) return;
+      if (event.altKey || event.ctrlKey || event.metaKey) return;
+      const at = cm.indexFromPos(cm.getCursor());
+      const direction =
+        event.key === 'Backspace' && at === 0
+          ? 'up'
+          : event.key === 'Delete' && at === cm.getValue().length
+            ? 'down'
+            : null;
+      if (!direction) return;
+      // Neither key has anything of its own to do there.
+      event.preventDefault();
+      this.grow(direction);
+    });
+    this._showGrow();
+  }
+
+  /** The two buttons: there when there is more that way, and saying what. */
+  _showGrow() {
+    const s = this.session;
+    if (!s?.growers) return;
+    const unit = this._unit(s);
+    for (const [direction, button] of Object.entries(s.growers)) {
+      const within = !!this._reach(s, direction);
+      // At the paragraph's edge the next step is into its neighbour.
+      const open = !s.saved && s.state === 'editing' && !!s.para;
+      button.hidden = !open || (!within && s.edge[direction]);
+      const which = direction === 'up' ? 'before' : 'after';
+      const key = direction === 'up' ? 'Backspace at the start' : 'Delete at the end';
+      button.title = within
+        ? `Add the ${unit} ${which}, to merge with it (${key})`
+        : `Add the ${unit} ${which}, from the ${direction === 'up' ? 'previous' : 'next'} paragraph (${key})`;
+    }
   }
 
   /** Open the box on more, or less, of the passage: its line, sentence or paragraph. */
@@ -280,10 +531,13 @@ export class InlineEditor {
     }
     const shown = s.pieces[scope];
     Object.assign(s, shown, { original: shown.text, scope, box: s.boxes[scope] });
+    s.pulls = [];
+    s.unpulled = [];
     s.cm.setValue(shown.text);
     s.cm.clearHistory();
     this._setStatus(this._where(s), '');
     this._showScope();
+    this._showGrow();
     this._fold();
     this.place();
     s.cm.focus();
@@ -545,6 +799,25 @@ export class InlineEditor {
     bar.append(cancel, save);
 
     el.append(host, bar);
+    // More of the paragraph, a sentence at a time: one button on the edge the
+    // text will arrive at.
+    let growers = null;
+    if (scoped) {
+      el.classList.add('scoped');
+      growers = {};
+      for (const [direction, sign] of [['up', '\u2191'], ['down', '\u2193']]) {
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = `inline-edit-grow ${direction}`;
+        button.textContent = sign;
+        // Not a click away from the text: the caret stays where it is.
+        button.addEventListener('mousedown', (event) => event.preventDefault());
+        button.addEventListener('click', () => this.grow(direction));
+        growers[direction] = button;
+      }
+      host.before(growers.up);
+      host.after(growers.down);
+    }
     this.container.append(el);
 
     const cm = window.CodeMirror(host, {
@@ -565,7 +838,7 @@ export class InlineEditor {
     // Dictate into the box: words go in at the caret, as LaTeX's plain text.
     const mic = micButton({ cm, onError: (message) => this._setStatus(message, 'err') });
     if (mic) cancel.before(mic);
-    return { el, cm, status, save, scopes, toggles };
+    return { el, cm, status, save, scopes, toggles, growers };
   }
 
   /** The caret where the double-click was, with the word selected as a double-click selects it. */
@@ -655,6 +928,7 @@ export class InlineEditor {
     s.end = result.end;
     s.original = s.head || s.tail ? text : result.text;
     s.saved = true;
+    this._showGrow(); // the paragraph read at opening is no longer the file's
 
     const build = result.build || {};
     if (!build.ok) {
