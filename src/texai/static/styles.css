@@ -132,6 +132,70 @@ button.update-pill:hover:not(:disabled) { background: rgba(63, 185, 80, 0.15); }
 
 .group { display: flex; align-items: center; gap: 6px; }
 .readout { color: var(--muted); min-width: 4ch; text-align: center; }
+/* The page count is also the way to all the pages. */
+.toolbar button.page-readout { border: 0; background: none; padding: 2px 4px; font: inherit; cursor: pointer; }
+.toolbar button.page-readout:hover,
+.toolbar button.page-readout.active { color: var(--fg); }
+
+/* The overview: every page, small, over the page being read. */
+.canvas-body { position: relative; }
+.pdf-overview {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 30;
+  overflow: auto;
+  overscroll-behavior: contain;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, var(--thumb));
+  justify-content: center;
+  align-content: start;
+  gap: var(--thumb-gap);
+  padding: var(--thumb-gap);
+  background: var(--bg);
+}
+.pdf-thumb {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.2;
+  cursor: pointer;
+}
+.pdf-thumb-page {
+  position: relative;
+  display: block;
+  border-radius: 2px;
+  background: #fff;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.4);
+}
+.pdf-thumb:hover .pdf-thumb-page,
+.pdf-thumb:focus-visible .pdf-thumb-page { box-shadow: 0 0 0 2px rgba(76, 141, 255, 0.5), 0 1px 4px rgba(0, 0, 0, 0.4); }
+/* The page being read. */
+.pdf-thumb.current .pdf-thumb-page { box-shadow: 0 0 0 2.5px var(--accent), 0 1px 4px rgba(0, 0, 0, 0.4); }
+.pdf-thumb.current .pdf-thumb-number { color: var(--accent); font-weight: 650; }
+.pdf-thumb-surface { position: absolute; inset: 0; overflow: hidden; border-radius: 2px; }
+.pdf-thumb-surface canvas { display: block; width: 100%; height: 100%; }
+/* Changes still pending on the page: how many. */
+.pdf-thumb-pending {
+  position: absolute;
+  top: -6px;
+  right: -6px;
+  min-width: 16px;
+  padding: 0 4px;
+  border-radius: 8px;
+  background: var(--warn);
+  color: #1b1d21;
+  font: 600 10.5px/16px system-ui, sans-serif;
+  text-align: center;
+}
+.pdf-thumb-pending[hidden] { display: none; }
 
 /* The watcher: a dot while the server answers, words only once it has not. */
 .conn {

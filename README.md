@@ -1122,6 +1122,16 @@ deliberately: it is a map of the PDF, and the PDF was built from disk. Depth is
 worked out across the whole document, so a chapter file that starts at
 `\section` still sits under the `\chapter` that pulled it in.
 
+### All the pages at once
+
+To find a page by the look of it (the one with the figure, the table, the start
+of a section), open the **overview**: the grid icon beside the page count, the
+page count itself, or **View → All pages…**. Every page is laid out small over
+the page being read, with the current one outlined and a count on any page that
+has changes pending. Click a page to go there; **Esc**, or a click between the
+pages, puts the overview away and leaves you where you were. The back arrow
+returns from a page chosen this way. On a phone the pages go three across.
+
 ### Go to anything
 
 **Cmd/Ctrl-P** searches every heading in the project, and every file, from
@@ -1562,6 +1572,7 @@ src/texai/
     inline.js       editing a paragraph, or a slide's block, on the page
     slides.js       the pencils on beamer slides, and where each block sits
     pick.js         Pick mode: a sentence, a paragraph, a block of a slide
+    overview.js     every page, small, to find one and go to it
     annotations.js  notes, intents and provenance marks on the page
     comments.js     the comment box and a note's thread
     paraguide.js    the paragraph bars in the margin

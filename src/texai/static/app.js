@@ -12,6 +12,7 @@ import { ViewHistory } from './history.js';
 import { SourceEditor } from './editor.js';
 import { QuickJump } from './jump.js';
 import { DocumentAsk } from './docask.js';
+import { PageOverview } from './overview.js';
 import { MarksLayer, narrowRects } from './marks.js';
 import { OutlinePanel } from './outline.js';
 import { ParagraphGuide } from './paraguide.js';
@@ -104,6 +105,28 @@ const chat = new ChatPanel();
 }
 marks = new MarksLayer({ viewer, button: els.toggleMarks, acceptAllButton: els.acceptAll });
 marks.isBusy = () => chat.busy;
+// Every page, small, laid over the page to go to one of them.
+const overview = new PageOverview({
+  viewer,
+  host: els.container,
+  frame: els.container.parentElement,
+  buttons: ['overview-toggle', 'page-readout', 'overview-item'].map((id) =>
+    document.getElementById(id)
+  ),
+  pending: () => {
+    const pages = new Map();
+    for (const mark of marks.marks || []) {
+      const on = new Set((mark.boxes || []).map((box) => box.page));
+      for (const page of on) pages.set(page, (pages.get(page) || 0) + 1);
+    }
+    return pages;
+  },
+  onPick: (page) => {
+    viewHistory?.mark();
+    viewer.scrollToPage(page);
+  },
+});
+document.getElementById('overview-item').addEventListener('click', () => setViewMenu(false));
 // The toolbar's ✦: a request about the whole document, shown running in the chat.
 const docAsk = new DocumentAsk({
   button: document.getElementById('doc-ask'),
@@ -570,7 +593,7 @@ chat.onAnnotationsChanged = () => {
 // Changes accumulate across turns until accepted, so any of these just means
 // "the pending set moved".
 chat.onChangesUpdated = () => {
-  marks.refresh();
+  marks.refresh().then(() => overview.refresh());
   git.refresh();
   // The agent's edits move headings around; the cached outlines are stale.
   invalidateOutlines();
@@ -604,6 +627,7 @@ async function loadPdf(version, { preserveView = false } = {}) {
   paraGuide?.refresh();
   // The bars stay off a slide, so they are drawn again once the slides are known.
   picker?.pdfReloaded();
+  overview?.pdfReloaded();
   slides?.refresh().then(() => {
     paraGuide?.draw();
     notes?.draw(); // on a slide a note sits by its block, once the blocks are known

@@ -43,7 +43,15 @@
                     stroke-linejoin="round" d="M6 3l5 5-5 5"/>
             </svg>
           </button>
-          <span class="readout page-readout" title="Page"><span id="page-current">1</span> / <span id="page-count">?</span></span>
+          <button id="page-readout" type="button" class="readout page-readout"
+                  title="Page. Click for all the pages, small"><span id="page-current">1</span> / <span id="page-count">?</span></button>
+          <button id="overview-toggle" type="button" class="icon" aria-pressed="false"
+                  title="All the pages, small: find one and go to it" aria-label="All pages">
+            <svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true">
+              <path fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"
+                    d="M2.5 2.5h4.4v4.4H2.5zM9.1 2.5h4.4v4.4H9.1zM2.5 9.1h4.4v4.4H2.5zM9.1 9.1h4.4v4.4H9.1z"/>
+            </svg>
+          </button>
         </div>
 
         <div class="group">
@@ -107,6 +115,8 @@
                     aria-pressed="true"
                     title="The line of mouse shortcuts under the page">Shortcut hints</button>
             <div class="menu-rule" role="separator"></div>
+            <button id="overview-item" type="button" role="menuitem" class="menu-item"
+                    title="Every page, small, to find one and go to it">All pages&hellip;</button>
             <button id="copy-reference" type="button" role="menuitem" class="menu-item" disabled
                     title="Copy the last selection as text">Copy reference to last selection</button>
           </div>
