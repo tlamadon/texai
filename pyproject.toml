@@ -24,6 +24,11 @@ dependencies = [
     "anthropic>=0.40",
     "claude-agent-sdk>=0.2.138",
     "fastapi>=0.115",
+    # Not a library texai uses itself. FastAPI's request telemetry (0.165) calls
+    # opentelemetry's get_logger with positional arguments that 1.46 made
+    # keyword-only, so every request answers 500. Held back until FastAPI and
+    # opentelemetry agree again; tests/smoke_wheel.py is what will say so.
+    "opentelemetry-api<1.46",
     "pydantic>=2.7",
     "pypdf>=7.0.0",
     "uvicorn>=0.30",

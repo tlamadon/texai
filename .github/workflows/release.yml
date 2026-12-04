@@ -117,6 +117,14 @@ jobs:
           print(f"{wheel.name}: {len(names)} files, front end present")
           PY
 
+      # The suite above runs on the locked versions; `uvx texai` installs the
+      # newest of everything. A dependency's release that breaks the server
+      # must stop this one, not reach whoever installs it next.
+      - name: The wheel must serve a request with today's dependencies
+        run: |
+          uv run --no-project --isolated --with "$(ls dist/*.whl)" --with httpx \
+            python tests/smoke_wheel.py
+
       - name: Check the metadata renders on PyPI
         run: uvx twine check dist/*
 
