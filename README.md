@@ -312,9 +312,29 @@ The page works by touch, and in a window too narrow for two panes:
 - Anchors, note bubbles and microphones are sized to be pressed, and nothing
   waits to be hovered. Pinch to zoom.
 
-texai still listens on `127.0.0.1` only (see *Safety*), so reaching it from
-another device means forwarding that port yourself, and the server accepts
-only requests addressed to a loopback host name.
+By default texai listens on `127.0.0.1` only, which no other device can reach.
+To open it from a phone or a tablet, start it on an address they can reach,
+such as the machine's Tailscale address:
+
+```bash
+uvx texai main.tex --host 100.101.102.103
+```
+
+The viewer link it prints then ends in `?token=…`. Open that link on the other
+device: the first load keeps the token in a cookie and takes it out of the
+address, and requests without it are refused. Three things to know:
+
+- **`--host` takes an IP address this machine has.** One given, texai is
+  reachable there and no longer on `127.0.0.1`; `0.0.0.0` means every
+  interface, the local network included.
+- **Names have to be named.** To use the machine's name instead of its number
+  (`mybox.tailnet.ts.net`), add `--allow-host mybox.tailnet.ts.net`; requests
+  addressed to any other name are refused.
+- **`--no-token` drops the token**, for a network you trust as it is. Whoever
+  can reach the address can then have the agent edit the project.
+
+This is plain HTTP, so dictation, which browsers allow only on HTTPS, stays
+unavailable on the other device.
 
 ### Saying it instead
 
@@ -1357,7 +1377,10 @@ unavailable it falls back to `Update sections/model.tex, ...` and says so.
 | `--no-quick` | off | send requests about one marked passage to the agent too, instead of the quick editor (Claude only) |
 | `--no-update-check` | off | do not ask PyPI whether a newer texai is out (otherwise a green arrow beside the name says so) |
 | `--resume` [*id*] | a new conversation | carry on the last conversation texai had here, or the one given |
-| `--port` | `8765` | port on `127.0.0.1`; the next free one is used if busy |
+| `--port` | `8765` | port to listen on; the next free one is used if busy |
+| `--host` | `127.0.0.1` | address of this machine to listen on; anything but loopback comes with an access token in the printed link |
+| `--allow-host` | none | a name the machine is reached by, besides `--host` itself; repeatable |
+| `--no-token` | off | with `--host`: ask for no access token |
 | `--synctex` | `synctex` | path to the `synctex` executable |
 | `--open` | off | open the viewer in your browser |
 
@@ -1423,7 +1446,12 @@ absent.
 
 ## Safety
 
-- Binds to `127.0.0.1` only and rejects non-loopback `Host` headers.
+- Binds to `127.0.0.1` unless `--host` says otherwise, and rejects requests
+  addressed to any name but its own (`Host` headers), which blunts DNS
+  rebinding.
+- On any other address it asks for an access token: a random one per run,
+  carried by the printed link, kept in an `HttpOnly` cookie, compared in
+  constant time. `--no-token` is the only way to switch that off.
 - `synctex` and the build command are invoked with argument lists and
   `shell=False`. Nothing from the browser reaches a shell.
 - Every path — the PDF, whatever SyncTeX reports, every selection the browser
@@ -1517,7 +1545,8 @@ turns, so they cost nothing to run.
 
 ```
 src/texai/
-  cli.py          argparse, the first build, and uvicorn on 127.0.0.1
+  cli.py          argparse, the first build, and uvicorn
+  access.py       the address listened on, the names answered to, the access token
   discover.py     working out the project from the one file you name
   demo.py         the two demo documents, copied out for --demo
   config.py       validated, root-confined paths and build settings
@@ -1640,12 +1669,10 @@ src/texai/
   sits on the page. Comments, change markers and navigation already use it;
   intents and provenance could hang off the same map. A slide-at-a-time view, and telling
   the agent when a slide overflows, belong here too.
-- **Reaching it from a phone.** The page works by touch (see *On a phone or a
-  tablet*), but texai binds to loopback and refuses other host names, so
-  getting there is left to a tunnel of your own. A switch that accepts one
-  named host, for a tunnel you trust, would make that a flag instead of a
-  workaround. Picking a run of several sentences, and a slide-at-a-time view,
-  would suit a small screen too.
+- **More for a small screen.** `--host` gets the page to a phone (see *On a
+  phone or a tablet*); HTTPS, which dictation needs there, is still left to a
+  proxy of your own. Picking a run of several sentences, and a slide-at-a-time
+  view, would suit a small screen too.
 - **Speech that stays on the machine.** Dictation uses the browser's
   recogniser (see *Saying it instead*), which in most browsers means a remote
   service, and none at all in some. A local transcriber, optional because it

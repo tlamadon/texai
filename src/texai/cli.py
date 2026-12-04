@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import errno
 import socket
 import sys
 import webbrowser
@@ -11,6 +12,7 @@ from pathlib import Path
 from typing import Any
 
 from . import __version__
+from .access import LOOPBACK, Access
 from .agent import AGENT_KINDS, EFFORT_LEVELS, agent_status, create_agent
 from .agent_tools import tools_url
 from .codex_agent import CODEX_EFFORT_LEVELS
@@ -34,7 +36,7 @@ from .update import UpdateCheck
 
 __all__ = ["main", "build_parser", "build_missing_pdf", "rebuild_stale_pdf", "pending_work"]
 
-HOST = "127.0.0.1"  # loopback only, never configurable
+HOST = LOOPBACK  # where it listens unless --host says otherwise
 DEFAULT_PORT = 8765
 PORT_SCAN = 20
 
@@ -76,7 +78,34 @@ def build_parser() -> argparse.ArgumentParser:
         help="PDF to review (default: where latexmk writes it, next to the .tex)",
     )
     parser.add_argument(
-        "--port", type=int, default=DEFAULT_PORT, help=f"port on {HOST} (default: {DEFAULT_PORT})"
+        "--port", type=int, default=DEFAULT_PORT, help=f"port to listen on (default: {DEFAULT_PORT})"
+    )
+    parser.add_argument(
+        "--host",
+        default=HOST,
+        metavar="ADDRESS",
+        help=(
+            f"address of this machine to listen on (default: {HOST}, reachable from this "
+            "machine only). Another one, such as its Tailscale address, makes texai "
+            "reachable from there: the link printed at startup then carries an access "
+            "token, and requests without it are refused."
+        ),
+    )
+    parser.add_argument(
+        "--allow-host",
+        action="append",
+        default=[],
+        metavar="NAME",
+        help=(
+            "a name this machine is reached by, besides --host itself (its name on the "
+            "tailnet, say); requests addressed to any other name are refused. Repeatable."
+        ),
+    )
+    parser.add_argument(
+        "--no-token",
+        action="store_true",
+        help="with --host: ask for no access token. Anyone who can reach the address can "
+        "then have the agent edit the project.",
     )
     parser.add_argument(
         "--synctex", default="synctex", help="synctex executable (default: synctex)"
@@ -160,18 +189,27 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def _find_port(preferred: int) -> int:
-    """Return ``preferred`` if free, else the next free port in a small range."""
+def _find_port(preferred: int, host: str = HOST) -> int:
+    """Return ``preferred`` if free on ``host``, else the next free port in a small range."""
+    family = socket.AF_INET6 if ":" in host else socket.AF_INET
     for candidate in range(preferred, preferred + PORT_SCAN):
-        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+        with socket.socket(family, socket.SOCK_STREAM) as sock:
             sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
             try:
-                sock.bind((HOST, candidate))
-            except OSError:
+                sock.bind((host, candidate))
+            except OSError as exc:
+                if exc.errno in (errno.EADDRNOTAVAIL, errno.EAFNOSUPPORT) or isinstance(
+                    exc, socket.gaierror
+                ):
+                    raise SystemExit(
+                        f"texai: cannot listen on {host}: it is not an address of this "
+                        "machine (--host takes an IP address the machine has, such as its "
+                        "Tailscale one)."
+                    ) from exc
                 continue
             return candidate
     raise SystemExit(
-        f"texai: no free port in {preferred}..{preferred + PORT_SCAN - 1} on {HOST}"
+        f"texai: no free port in {preferred}..{preferred + PORT_SCAN - 1} on {host}"
     )
 
 
@@ -331,8 +369,14 @@ def main(argv: list[str] | None = None) -> int:
             "recompile with `latexmk -pdf -synctex=1 -interaction=nonstopmode <root.tex>`."
         )
 
-    port = _find_port(args.port)
-    url = f"http://{HOST}:{port}/"
+    port = _find_port(args.port, args.host)
+    access = Access.create(args.host, port, allow=args.allow_host, token=not args.no_token)
+    url = access.url()
+    if not access.loopback and access.token is None:
+        warn(
+            f"warning: listening on {args.host} with no access token. Anyone who can reach "
+            "it can have the agent edit this project."
+        )
 
     available, reason = agent_status(args.agent)
     build = config.build_description or "not configured (pass --build-cmd)"
@@ -378,7 +422,7 @@ def main(argv: list[str] | None = None) -> int:
         config,
         EventBus(),
         model=args.model,
-        tools_url=tools_url(HOST, port),
+        tools_url=tools_url(args.host, port, access),
         effort=args.effort,
     )
     if resume:
@@ -388,9 +432,14 @@ def main(argv: list[str] | None = None) -> int:
         quick = QuickSession(config, agent.bus, model=args.model, effort=args.effort)
     update_check = None if args.no_update_check else UpdateCheck(__version__)
     app = create_app(
-        config, agent=agent, quick=quick, update_check=update_check, keep_fresh=True
+        config,
+        agent=agent,
+        quick=quick,
+        update_check=update_check,
+        keep_fresh=True,
+        access=access,
     )
-    server = _announcing_server(uvicorn, app, port)
+    server = _announcing_server(uvicorn, app, port, args.host)
     server.run()
     # Uvicorn cancels whatever request was in flight on the way out, which can
     # print a traceback of its own. A last line makes it plain that the noise
@@ -427,7 +476,7 @@ def pending_work(app: Any) -> str:
     return ", ".join(parts)
 
 
-def _announcing_server(uvicorn: Any, app: Any, port: int) -> Any:
+def _announcing_server(uvicorn: Any, app: Any, port: int, host: str = HOST) -> Any:
     """A server that answers Ctrl-C out loud.
 
     Interrupting a process that has been quiet for an hour is an act of faith:
@@ -452,7 +501,7 @@ def _announcing_server(uvicorn: Any, app: Any, port: int) -> Any:
     return AnnouncingServer(
         uvicorn.Config(
             app,
-            host=HOST,
+            host=host,
             port=port,
             log_level="warning",
             # The viewer holds an SSE connection open indefinitely, so a graceful

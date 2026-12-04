@@ -16,6 +16,7 @@ from typing import Any
 
 from pydantic import BaseModel
 
+from .access import Access
 from .agent import SHOW_IN_PDF_DESCRIPTION, navigate_to
 from .config import AppConfig
 from .events import EventBus
@@ -45,11 +46,15 @@ class Option(BaseModel):
     text: str
 
 
-def tools_url(host: str, port: int) -> str:
+def tools_url(host: str, port: int, access: Access | None = None) -> str:
+    """Where the agent reaches the tools: on the address texai listens on, with
+    the access token when there is one."""
+    if access is not None:
+        return access.url(TOOLS_PATH)
     return f"http://{host}:{port}{TOOLS_PATH}"
 
 
-def build_tools_server(config: AppConfig, bus: EventBus) -> Any:
+def build_tools_server(config: AppConfig, bus: EventBus, access: Access | None = None) -> Any:
     """A FastMCP server carrying ``show_in_pdf``, ``offer_options`` and ``read_paper``.
 
     The caller mounts ``server.streamable_http_app()`` and must run
@@ -62,7 +67,12 @@ def build_tools_server(config: AppConfig, bus: EventBus) -> Any:
     # The SDK's own DNS-rebinding guard, held to the same loopback names texai's
     # middleware accepts everywhere else, with or without a port.
     names = ["127.0.0.1", "localhost", "[::1]"]
+    for name in sorted((access.names if access else frozenset()) - {"127.0.0.1", "localhost", "::1"}):
+        names.append(f"[{name}]" if ":" in name else name)
     security = TransportSecuritySettings(
+        # Listening on every interface there is no list of names to hold to;
+        # texai's own middleware, with its token, is the guard then.
+        enable_dns_rebinding_protection=not (access and access.any_host),
         allowed_hosts=[*names, *(f"{name}:*" for name in names)],
         allowed_origins=[f"http://{name}:*" for name in names],
     )

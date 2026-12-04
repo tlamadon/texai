@@ -9,14 +9,22 @@ import time
 from contextlib import AsyncExitStack, asynccontextmanager
 from pathlib import Path
 from typing import Any, AsyncIterator, Callable
+from urllib.parse import urlencode
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
+from fastapi.responses import (
+    FileResponse,
+    JSONResponse,
+    RedirectResponse,
+    Response,
+    StreamingResponse,
+)
 from fastapi.staticfiles import StaticFiles
 
 from . import __version__
 from .agent import AgentSession, AgentUnavailable
+from .access import Access
 from .agent_tools import TOOLS_MOUNT, build_tools_server
 from .records import (
     RecordError,
@@ -110,7 +118,6 @@ __all__ = ["create_app", "normalize_selected_text", "pdf_version_tag"]
 mimetypes.add_type("text/javascript", ".mjs")
 
 STATIC_DIR = Path(__file__).parent / "static"
-ALLOWED_HOSTNAMES = {"127.0.0.1", "localhost", "::1", "[::1]"}
 NO_STORE = {"Cache-Control": "no-store, max-age=0", "Pragma": "no-cache"}
 
 SyncTexRunner = Callable[..., SyncTexLocation]
@@ -145,6 +152,7 @@ def create_app(
     quick: QuickSession | None = None,
     update_check: UpdateCheck | None = None,
     keep_fresh: bool = False,
+    access: Access | None = None,
 ) -> FastAPI:
     """Build the application for one review session.
 
@@ -162,7 +170,8 @@ def create_app(
     agent_kind = getattr(agent_session, "kind", "claude")
     # Codex runs out of process, so texai's own tools reach it over MCP, on
     # this server. Claude takes them in-process and needs no endpoint.
-    tools_server = build_tools_server(config, bus) if agent_kind == "codex" else None
+    access = access or Access()
+    tools_server = build_tools_server(config, bus, access) if agent_kind == "codex" else None
 
     fresh = Freshness(config)
 
@@ -244,14 +253,39 @@ def create_app(
     app.mount("/static", RevalidatingStatic(directory=str(STATIC_DIR)), name="static")
 
     @app.middleware("http")
-    async def loopback_only(request: Request, call_next):  # type: ignore[no-untyped-def]
-        """Reject non-loopback Host headers (blunts DNS-rebinding attempts)."""
-        hostname = (request.headers.get("host") or "").rsplit(":", 1)[0].strip("[]")
-        if hostname and hostname not in {h.strip("[]") for h in ALLOWED_HOSTNAMES}:
+    async def allowed_only(request: Request, call_next):  # type: ignore[no-untyped-def]
+        """Answer only under the server's own names (which blunts DNS
+        rebinding), and, when it listens beyond loopback, only to requests
+        that carry the access token (see texai.access)."""
+        if not access.host_allowed(request.headers.get("host")):
+            message = "loopback only" if access.loopback else "not a name this server answers to"
             return JSONResponse(
                 status_code=403,
-                content={"detail": {"error": "forbidden_host", "message": "loopback only"}},
+                content={"detail": {"error": "forbidden_host", "message": message}},
             )
+        if access.token is None:
+            return await call_next(request)
+        if not access.authorised(
+            request.query_params, request.headers.get("cookie"), request.headers.get("authorization")
+        ):
+            message = "Open the link texai printed when it started: it carries the access token."
+            if request.url.path.startswith("/api/") or request.method != "GET":
+                return JSONResponse(
+                    status_code=401,
+                    content={"detail": {"error": "token_required", "message": message}},
+                )
+            return Response(message + "\n", status_code=401, media_type="text/plain")
+        if "token" in request.query_params and request.method == "GET":
+            # The link that was printed: keep the token in a cookie and carry on
+            # without it in the address, where it would be copied and shared.
+            kept = [(k, v) for k, v in request.query_params.multi_items() if k != "token"]
+            target = request.url.path + (f"?{urlencode(kept)}" if kept else "")
+            if not request.url.path.startswith(TOOLS_MOUNT):
+                response: Response = RedirectResponse(target, status_code=303)
+                response.set_cookie(
+                    access.cookie, access.token, httponly=True, samesite="lax", max_age=30 * 86400
+                )
+                return response
         return await call_next(request)
 
     @app.exception_handler(RequestValidationError)
