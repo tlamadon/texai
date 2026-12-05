@@ -1242,7 +1242,7 @@ const download = await cdp.json(`(() => {
 })()`);
 console.log('download link:', download);
 check('the download points at the PDF being viewed',
-  (download.href || '').startsWith('/api/pdf?v='), String(download.href));
+  (download.href || '').startsWith('api/pdf?v='), String(download.href));
 check('and saves it under its own name', download.name === 'main.pdf', String(download.name));
 check('it is a same-origin link in the toolbar', download.sameOrigin && download.inToolbar);
 
@@ -2095,7 +2095,7 @@ if (canLocate) {
   // Stand in for a bigger project: make the file list the slow part.
   await cdp.eval(`(() => {
     const real = window.fetch;
-    window.fetch = (u, o) => String(u).includes('/api/source/files')
+    window.fetch = (u, o) => String(u).includes('api/source/files')
       ? new Promise(r => setTimeout(() => r(real(u, o)), 1200))
       : real(u, o);
     return true;

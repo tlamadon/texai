@@ -220,7 +220,7 @@ export class SourceEditor {
 
   async _loadFileList(select) {
     try {
-      const data = await getJSON('/api/source/files');
+      const data = await getJSON('api/source/files');
       this.files = data.files || [];
       this.rootTex = data.rootTex || this.files[0] || null;
       this.els.picker.replaceChildren(
@@ -258,7 +258,7 @@ export class SourceEditor {
 
     if (file !== this.file || !this.dirty) {
       try {
-        const data = await getJSON(`/api/source?file=${encodeURIComponent(file)}`);
+        const data = await getJSON(`api/source?file=${encodeURIComponent(file)}`);
         // A newer open started while this one was in flight — that one owns the
         // buffer now, and writing this document would throw away its cursor.
         if (token !== this._openToken) return;
@@ -505,7 +505,7 @@ export class SourceEditor {
     const text = this.cm.getValue();
     let clashed = false;
     try {
-      const result = await postJSON('/api/source', {
+      const result = await postJSON('api/source', {
         file: this.file,
         text,
         baseSha: this.sha,
@@ -572,7 +572,7 @@ export class SourceEditor {
     let answer = null;
     let raced = false;
     try {
-      const result = await postJSON('/api/source/merge', {
+      const result = await postJSON('api/source/merge', {
         file,
         text: sent,
         baseText: this.baseText,
@@ -725,7 +725,7 @@ export class SourceEditor {
       return;
     }
     try {
-      this._setDoc(await getJSON(`/api/source?file=${encodeURIComponent(this.file)}`));
+      this._setDoc(await getJSON(`api/source?file=${encodeURIComponent(this.file)}`));
     } catch (err) {
       this._setStatus(err.message || String(err), 'err');
     }
@@ -804,7 +804,7 @@ export class SourceEditor {
     let result;
     try {
       result = await postJSON(
-        '/api/complete',
+        'api/complete',
         { file: this.file, text: sent, offset },
         { signal: controller.signal }
       );

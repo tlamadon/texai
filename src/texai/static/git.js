@@ -80,7 +80,7 @@ export class GitPanel {
 
   async refresh({ fetch = false } = {}) {
     try {
-      this.status = await getJSON(`/api/git/status${fetch ? '?fetch=1' : ''}`);
+      this.status = await getJSON(`api/git/status${fetch ? '?fetch=1' : ''}`);
     } catch {
       this.status = null;
     }
@@ -178,7 +178,7 @@ export class GitPanel {
     if (this.busy) return;
     this._setBusy(true, 'Writing a commit message…');
     try {
-      const proposed = await postJSON('/api/git/message', {});
+      const proposed = await postJSON('api/git/message', {});
       this.els.message.value = proposed.message || '';
       this.els.messageNote.textContent =
         proposed.source === 'agent'
@@ -207,7 +207,7 @@ export class GitPanel {
     }
     this._setBusy(true, 'Committing…');
     try {
-      const result = await postJSON('/api/git/commit', { message });
+      const result = await postJSON('api/git/commit', { message });
       this._closeCompose();
       this.status = result.status;
       showToast(`Committed ${result.commit} — ${result.subject}`);
@@ -232,7 +232,7 @@ export class GitPanel {
     if (this.busy) return;
     this._setBusy(true, label);
     try {
-      const result = await postJSON(`/api/git/${action}`, {});
+      const result = await postJSON(`api/git/${action}`, {});
       this.status = result.status;
       const text = (result.output || '').trim();
       this._setOutput(text || 'Done.', 'ok');

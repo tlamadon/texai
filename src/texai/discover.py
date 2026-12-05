@@ -26,7 +26,7 @@ from .build import find_root_tex
 from .paths import ensure_inside_root, resolve_root, resolve_user_path
 from .synctex import synctex_data_file
 
-__all__ = ["DiscoveryError", "Layout", "discover"]
+__all__ = ["DiscoveryError", "Layout", "discover", "documents_in"]
 
 # How far above a PDF to look for the .tex it was built from: ``build/`` and
 # ``out/pdf/`` are common, anything deeper is a layout worth naming by hand.
@@ -57,9 +57,17 @@ def _is_root_tex(path: Path) -> bool:
         return False
 
 
+def documents_in(directory: Path) -> list[Path]:
+    """Every document in a directory: each .tex that opens with ``\\documentclass``."""
+    try:
+        return [path for path in sorted(directory.glob("*.tex")) if _is_root_tex(path)]
+    except OSError:
+        return []
+
+
 def _root_tex_in(directory: Path) -> Path:
     """The one document in a directory, or a clear refusal to guess."""
-    found = [path for path in sorted(directory.glob("*.tex")) if _is_root_tex(path)]
+    found = documents_in(directory)
     if len(found) == 1:
         return found[0]
     if not found:

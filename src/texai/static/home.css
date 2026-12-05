@@ -1,0 +1,279 @@
+/* The page of workspaces (`texai serve`): the list one starts from and comes
+   back to. It borrows the tokens and the buttons of styles.css and undoes the
+   one thing there that is wrong for it: that page never scrolls, this one does. */
+
+html:has(body.home),
+body.home {
+  height: auto;
+  min-height: 100%;
+  overflow: auto;
+}
+body.home { font-size: 14px; }
+
+.home-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 16px;
+  background: var(--panel);
+  border-bottom: 1px solid var(--panel-border);
+}
+.home-mark { flex: none; display: block; margin-right: -2px; }
+.home-base,
+.home-version { color: var(--muted); }
+.home-base {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.home-bar form { margin: 0; }
+
+.home-main {
+  max-width: 980px;
+  margin: 0 auto;
+  padding: 28px 16px 64px;
+}
+.home-head {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: 18px;
+}
+.home-head h1 { margin: 0 0 4px; font-size: 22px; font-weight: 600; }
+.home-lede { margin: 0; color: var(--muted); }
+.home-head button { flex: none; padding: 7px 14px; }
+
+.home-find {
+  width: 100%;
+  margin-bottom: 16px;
+  padding: 8px 11px;
+  font: inherit;
+  color: var(--fg);
+  background: var(--panel-2);
+  border: 1px solid var(--panel-border);
+  border-radius: 6px;
+}
+.home-find:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+
+.home-empty {
+  margin: 40px 0;
+  padding: 28px 20px;
+  text-align: center;
+  color: var(--muted);
+  border: 1px dashed var(--panel-border);
+  border-radius: 8px;
+}
+
+/* ---------------- cards ---------------- */
+
+.cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(270px, 1fr));
+  gap: 12px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  background: var(--panel);
+  border: 1px solid var(--panel-border);
+  border-radius: 8px;
+}
+.card:hover,
+.card:focus-within { border-color: #55606e; }
+
+/* The card is a link, so it opens in another tab the way any link does. */
+.card-open {
+  display: block;
+  padding: 13px 14px 10px;
+  color: inherit;
+  text-decoration: none;
+  border-radius: 8px 8px 0 0;
+}
+.card-open:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.card-name {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 15px;
+  font-weight: 600;
+}
+.card-name > span:first-child {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.card-where,
+.card-when {
+  margin-top: 3px;
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.card-when { font-size: 12px; }
+.card.missing .card-where { color: var(--warn); }
+
+/* Where the agent is at work, or the workspace is up and waiting. */
+.card-sign {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--ok);
+}
+.card-sign.working {
+  background: var(--accent);
+  animation: card-working 1.2s ease-in-out infinite;
+}
+@keyframes card-working {
+  50% { opacity: 0.35; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .card-sign.working { animation: none; }
+}
+
+.card-actions {
+  display: flex;
+  gap: 2px;
+  padding: 4px 8px 8px;
+  border-top: 1px solid transparent;
+}
+.card-actions button {
+  padding: 2px 7px;
+  font-size: 12px;
+  color: var(--muted);
+  background: transparent;
+  border-color: transparent;
+}
+.card-actions button:hover:not(:disabled),
+.card-actions button:focus-visible { color: var(--fg); background: #363c45; }
+.card-actions button.danger:hover:not(:disabled) { color: #ffb4ae; }
+
+/* Renaming happens where the name is. */
+.card-rename {
+  display: flex;
+  gap: 6px;
+  padding: 11px 12px 8px;
+}
+.card-rename input {
+  flex: 1;
+  min-width: 0;
+  padding: 4px 8px;
+  font: inherit;
+  font-weight: 600;
+  color: var(--fg);
+  background: var(--panel-2);
+  border: 1px solid var(--accent);
+  border-radius: 5px;
+}
+
+.put-away { margin-top: 28px; color: var(--muted); }
+.put-away summary { cursor: pointer; margin-bottom: 12px; }
+.cards.away .card { background: transparent; }
+
+/* ---------------- making one ---------------- */
+
+.picker {
+  width: min(620px, calc(100vw - 24px));
+  max-height: min(640px, calc(100vh - 24px));
+  padding: 0;
+  color: var(--fg);
+  background: var(--panel);
+  border: 1px solid var(--panel-border);
+  border-radius: 10px;
+  box-shadow: 0 12px 40px rgba(0, 0, 0, 0.55);
+}
+.picker::backdrop { background: rgba(0, 0, 0, 0.5); }
+.picker form {
+  display: flex;
+  flex-direction: column;
+  max-height: inherit;
+  padding: 16px;
+}
+.picker-head { display: flex; align-items: center; justify-content: space-between; }
+.picker-head h2 { margin: 0; font-size: 17px; font-weight: 600; }
+.picker-head button { font-size: 18px; line-height: 1; }
+.picker-lede { margin: 6px 0 12px; color: var(--muted); }
+.picker-base { color: var(--fg); overflow-wrap: anywhere; }
+
+.picker-crumbs {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--panel-border);
+}
+.picker-crumbs button {
+  padding: 2px 6px;
+  background: transparent;
+  border-color: transparent;
+  color: var(--accent);
+}
+.picker-crumbs button:disabled { color: var(--fg); opacity: 1; font-weight: 600; }
+.picker-crumbs .sep { color: var(--muted); }
+
+.picker-problem {
+  margin: 10px 0 0;
+  padding: 8px 10px;
+  color: #ffb4ae;
+  border: 1px solid var(--err);
+  border-radius: 6px;
+}
+
+.picker-list {
+  flex: 1;
+  min-height: 120px;
+  margin: 8px 0 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+}
+.picker-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 3px 0;
+}
+.picker-row .dir {
+  flex: 1;
+  min-width: 0;
+  padding: 6px 8px;
+  text-align: left;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  background: transparent;
+  border-color: transparent;
+}
+.picker-row .dir:hover:not(:disabled) { background: #363c45; }
+.picker-row .dir::before { content: "\25B8"; margin-right: 8px; color: var(--muted); }
+.picker-row.here .dir::before { content: "\25BE"; }
+.picker-row.here { padding-bottom: 8px; margin-bottom: 4px; border-bottom: 1px solid var(--panel-border); }
+.picker-row .make { flex: none; max-width: 55%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.picker-row .already { flex: none; color: var(--muted); }
+.picker-row .already a { color: var(--accent); }
+.picker-note { padding: 14px 8px; color: var(--muted); }
+
+/* ---------------- a phone ---------------- */
+
+@media (max-width: 560px) {
+  .home-main { padding: 18px 12px 48px; }
+  .home-head { align-items: center; }
+  .home-lede { display: none; }
+  .cards { grid-template-columns: 1fr; }
+}
+/* A finger: everything that can be pressed is big enough to press. */
+@media (pointer: coarse) {
+  .card-actions button { padding: 6px 10px; font-size: 13px; }
+  .picker-row .dir { padding: 10px 8px; }
+  .picker-row .make { padding: 8px 12px; }
+}

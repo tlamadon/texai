@@ -19,10 +19,24 @@ from dataclasses import dataclass, field
 from http.cookies import SimpleCookie
 from typing import Iterable, Mapping
 
-__all__ = ["LOOPBACK", "LOOPBACK_NAMES", "Access", "hostname_of"]
+__all__ = ["LOOPBACK", "LOOPBACK_NAMES", "MANIFEST_PATH", "PUBLIC_PATHS", "Access", "hostname_of"]
 
 LOOPBACK = "127.0.0.1"
 LOOPBACK_NAMES = frozenset({"127.0.0.1", "localhost", "::1"})
+# What is given without the token: the icon and what a phone needs to keep
+# texai on its home screen. A phone asks for these on its own, without the
+# cookie of whoever is signed in, and they say nothing a stranger does not
+# already know from the package being public.
+MANIFEST_PATH = "/manifest.webmanifest"
+PUBLIC_PATHS = frozenset(
+    {
+        MANIFEST_PATH,
+        "/static/favicon.svg",
+        "/static/apple-touch-icon.png",
+        "/static/icon-192.png",
+        "/static/icon-512.png",
+    }
+)
 # Addresses that mean "every interface": no one name to answer to.
 _ANY = frozenset({"0.0.0.0", "::"})
 
@@ -65,19 +79,27 @@ class Access:
         host: str = LOOPBACK,
         port: int = 0,
         allow: Iterable[str] = (),
-        token: bool = True,
+        token: bool | str = True,
     ) -> "Access":
         """Access for a server on ``host``. A host that is not loopback gets a
         token unless ``token`` is false; ``allow`` names it also answers to,
-        such as the machine's name on the network."""
+        such as the machine's name on the network.
+
+        A ``token`` given as a string is the token, and is asked for wherever
+        the server listens: ``texai serve`` keeps one from start to start, and
+        is often on loopback behind something that carries it further."""
         loopback = _is_loopback(host)
+        if isinstance(token, str):
+            secret: str | None = token
+        else:
+            secret = secrets.token_urlsafe(18) if token and not loopback else None
         names = LOOPBACK_NAMES | {_bare(host)} | {_bare(name) for name in allow if name.strip()}
         return cls(
             host=host,
             port=port,
             names=frozenset(names),
             any_host=_bare(host) in _ANY,
-            token=secrets.token_urlsafe(18) if token and not loopback else None,
+            token=secret,
             loopback=loopback,
         )
 

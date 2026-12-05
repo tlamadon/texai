@@ -24,7 +24,7 @@ from fastapi.staticfiles import StaticFiles
 
 from . import __version__
 from .agent import AgentSession, AgentUnavailable
-from .access import Access
+from .access import MANIFEST_PATH, PUBLIC_PATHS, Access
 from .agent_tools import TOOLS_MOUNT, build_tools_server
 from .records import (
     RecordError,
@@ -111,7 +111,15 @@ from .update import UpdateCheck
 from .turns import OfferError, TurnBusy, TurnController
 from .words import locate as locate_word_detail
 
-__all__ = ["create_app", "normalize_selected_text", "pdf_version_tag"]
+__all__ = [
+    "MANIFEST",
+    "NO_STORE",
+    "STATIC_DIR",
+    "RevalidatingStatic",
+    "create_app",
+    "normalize_selected_text",
+    "pdf_version_tag",
+]
 
 # Browsers refuse ES modules served with a non-JavaScript MIME type, and .mjs is
 # not in every platform's mime database.
@@ -119,6 +127,24 @@ mimetypes.add_type("text/javascript", ".mjs")
 
 STATIC_DIR = Path(__file__).parent / "static"
 NO_STORE = {"Cache-Control": "no-store, max-age=0", "Pragma": "no-cache"}
+
+# What texai is, for a phone that keeps it on its home screen. Every address in
+# it is relative to its own, so it is right wherever the application is served:
+# the whole of the site under it is the application, and it opens at its top.
+MANIFEST = {
+    "name": "texai",
+    "short_name": "texai",
+    "start_url": "./",
+    "scope": "./",
+    "display": "standalone",
+    "background_color": "#1f2226",
+    "theme_color": "#2b2f36",
+    "icons": [
+        {"src": "static/favicon.svg", "sizes": "any", "type": "image/svg+xml"},
+        {"src": "static/icon-192.png", "sizes": "192x192", "type": "image/png"},
+        {"src": "static/icon-512.png", "sizes": "512x512", "type": "image/png"},
+    ],
+}
 
 SyncTexRunner = Callable[..., SyncTexLocation]
 
@@ -140,6 +166,24 @@ def pdf_version_tag(pdf_path: Path) -> str | None:
     return f"{int(stat.st_mtime_ns)}-{stat.st_size}"
 
 
+class RevalidatingStatic(StaticFiles):
+    """Static files the browser must check before reusing.
+
+    Without an explicit Cache-Control, browsers fall back to heuristic
+    caching and can serve a stale script without asking. That produces the
+    worst possible failure for a tool that updates in place: half the page
+    running new code and half running old, with errors like
+    "viewer.wordAtClientPoint is not a function". `no-cache` still lets the
+    browser keep a copy — it just has to revalidate, and the ETag makes that
+    a 304 costing nothing.
+    """
+
+    def file_response(self, *args: Any, **kwargs: Any) -> Response:
+        response = super().file_response(*args, **kwargs)
+        response.headers["Cache-Control"] = "no-cache, must-revalidate"
+        return response
+
+
 def _error(status: int, code: str, message: str) -> HTTPException:
     return HTTPException(status_code=status, detail={"error": code, "message": message})
 
@@ -153,6 +197,8 @@ def create_app(
     update_check: UpdateCheck | None = None,
     keep_fresh: bool = False,
     access: Access | None = None,
+    guarded: bool = True,
+    workspace: Callable[[], dict[str, Any]] | None = None,
 ) -> FastAPI:
     """Build the application for one review session.
 
@@ -161,6 +207,12 @@ def create_app(
     ``quick`` is the quick editor for one-passage requests; without one, every
     request goes to the agent. ``update_check`` asks PyPI for a newer texai;
     without one nothing is asked, which is what tests and ``--no-update-check`` get.
+
+    ``guarded`` is false when something in front of this application already
+    decides who may reach it: ``texai serve`` mounts one of these for each
+    workspace and holds the door itself (see texai.hub). ``workspace`` is then
+    what the page is told of the workspace it is: its name, and the way back
+    to the list. Asked each time, since a workspace can be renamed while open.
     """
     # An injected agent brings its own bus; everything must publish to the same one.
     bus = agent.bus if agent is not None else EventBus()
@@ -182,7 +234,7 @@ def create_app(
         while a turn or another build is running; those rebuild for themselves."""
         while True:
             await asyncio.sleep(POLL_SECONDS)
-            if controller.busy or running_builds():
+            if controller.busy or running_builds(config.build_dir):
                 continue
             which = await asyncio.to_thread(fresh.stale)
             unsynced = None if which else await asyncio.to_thread(fresh.unsynced)
@@ -233,23 +285,6 @@ def create_app(
     if tools_server is not None:
         app.mount(TOOLS_MOUNT, tools_server.streamable_http_app())
 
-    class RevalidatingStatic(StaticFiles):
-        """Static files the browser must check before reusing.
-
-        Without an explicit Cache-Control, browsers fall back to heuristic
-        caching and can serve a stale script without asking. That produces the
-        worst possible failure for a tool that updates in place: half the page
-        running new code and half running old, with errors like
-        "viewer.wordAtClientPoint is not a function". `no-cache` still lets the
-        browser keep a copy — it just has to revalidate, and the ETag makes that
-        a 304 costing nothing.
-        """
-
-        def file_response(self, *args: Any, **kwargs: Any) -> Response:
-            response = super().file_response(*args, **kwargs)
-            response.headers["Cache-Control"] = "no-cache, must-revalidate"
-            return response
-
     app.mount("/static", RevalidatingStatic(directory=str(STATIC_DIR)), name="static")
 
     @app.middleware("http")
@@ -257,6 +292,8 @@ def create_app(
         """Answer only under the server's own names (which blunts DNS
         rebinding), and, when it listens beyond loopback, only to requests
         that carry the access token (see texai.access)."""
+        if not guarded:
+            return await call_next(request)
         if not access.host_allowed(request.headers.get("host")):
             message = "loopback only" if access.loopback else "not a name this server answers to"
             return JSONResponse(
@@ -265,6 +302,8 @@ def create_app(
             )
         if access.token is None:
             return await call_next(request)
+        if request.method == "GET" and request.url.path in PUBLIC_PATHS:
+            return await call_next(request)  # the icon, for a phone's home screen
         if not access.authorised(
             request.query_params, request.headers.get("cookie"), request.headers.get("authorization")
         ):
@@ -310,6 +349,10 @@ def create_app(
     async def index() -> FileResponse:
         return FileResponse(STATIC_DIR / "index.html", headers=NO_STORE)
 
+    @app.get(MANIFEST_PATH, include_in_schema=False)
+    async def manifest() -> JSONResponse:
+        return JSONResponse(MANIFEST, media_type="application/manifest+json")
+
     def agent_settings() -> dict[str, Any]:
         """The model and effort in use (None: the agent's default), and the choices."""
         return {
@@ -351,6 +394,8 @@ def create_app(
             },
             # Who comments written on the page are signed by.
             "author": comment_author(config.root),
+            # One of several on this server, and the way back to the others.
+            "workspace": workspace() if workspace is not None else None,
         }
 
     @app.get("/api/status")

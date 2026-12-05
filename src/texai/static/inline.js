@@ -246,7 +246,7 @@ export class InlineEditor {
       const refusal = this.refuse(where.file);
       if (refusal) throw new Error(refusal);
       para = await getJSON(
-        `/api/paragraph?file=${encodeURIComponent(where.file)}&line=${encodeURIComponent(where.line)}`
+        `api/paragraph?file=${encodeURIComponent(where.file)}&line=${encodeURIComponent(where.line)}`
       );
     } catch (err) {
       if (token === this._opening) this.onError?.(err.message || String(err));
@@ -367,7 +367,7 @@ export class InlineEditor {
     s.widening = true;
     let lines;
     try {
-      lines = (await getJSON(`/api/source?file=${encodeURIComponent(s.file)}`)).text.split('\n');
+      lines = (await getJSON(`api/source?file=${encodeURIComponent(s.file)}`)).text.split('\n');
     } catch (err) {
       if (this.session === s) this._setStatus(err.message || String(err), 'err');
       return false;
@@ -614,7 +614,7 @@ export class InlineEditor {
       const refusal = this.refuse(source.file);
       if (refusal) throw new Error(refusal);
       para = await getJSON(
-        `/api/paragraph?file=${encodeURIComponent(source.file)}` +
+        `api/paragraph?file=${encodeURIComponent(source.file)}` +
           `&line=${source.line}&end=${source.endLine ?? source.line}`
       );
     } catch (err) {
@@ -901,7 +901,7 @@ export class InlineEditor {
     try {
       const head = s.head || '';
       const tail = s.tail || '';
-      result = await postJSON('/api/paragraph', {
+      result = await postJSON('api/paragraph', {
         file: s.file,
         start: s.start,
         end: s.end,

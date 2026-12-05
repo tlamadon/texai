@@ -257,7 +257,7 @@ export class Picker {
   /** A pick on a paper: its sentence, which widens to its paragraph. */
   async _paperPassage(entry, event, anchor, preview) {
     const word = this.viewer.wordAtClientPoint(event.clientX, event.clientY);
-    const where = await postJSON('/api/resolve', {
+    const where = await postJSON('api/resolve', {
       page: entry.num,
       x: Number(anchor.x.toFixed(3)),
       y: Number(anchor.y.toFixed(3)),
@@ -267,7 +267,7 @@ export class Picker {
       contextAfter: word?.after ?? null,
     });
     const block = await getJSON(
-      `/api/block?file=${encodeURIComponent(where.file)}&line=${encodeURIComponent(where.line)}`
+      `api/block?file=${encodeURIComponent(where.file)}&line=${encodeURIComponent(where.line)}`
     );
 
     const paragraph = {

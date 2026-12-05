@@ -35,7 +35,7 @@ def project(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     at(root / "main.pdf", 3600)
     at(root / "main.synctex.gz", 3600)
     # No build has run in this process, whatever other tests did.
-    monkeypatch.setattr("texai.freshness.last_build_finished_ns", lambda: 0)
+    monkeypatch.setattr("texai.freshness.last_build_finished_ns", lambda *_: 0)
     return root.resolve()
 
 
@@ -79,7 +79,7 @@ def test_a_change_is_raised_once_and_a_later_one_again(project: Path):
 
 def test_a_build_since_the_change_has_dealt_with_it(project: Path, monkeypatch):
     at(project / "main.tex", 60)
-    monkeypatch.setattr("texai.freshness.last_build_finished_ns", lambda: int((NOW - 30) * 1e9))
+    monkeypatch.setattr("texai.freshness.last_build_finished_ns", lambda *_: int((NOW - 30) * 1e9))
     assert Freshness(config_for(project)).stale() is None
 
 
@@ -134,3 +134,17 @@ def test_a_failed_rebuild_at_startup_does_not_stop_texai(project: Path, tmp_path
     at(project / "main.tex", 60)
     assert rebuild_stale_pdf(config_for(project, fake_build(tmp_path, "exit 1"))) is True
     assert "showing the PDF as it was before" in capsys.readouterr().err
+
+
+def test_a_build_of_another_document_has_dealt_with_nothing_here(project: Path, monkeypatch):
+    """Several documents in one process (texai serve): a paper built next door
+    since this one changed has not seen the change."""
+    at(project / "main.tex", 60)
+    elsewhere = project.parent / "another-paper"
+    finished = {elsewhere: int((NOW - 30) * 1e9)}
+    monkeypatch.undo()  # the fixture's stand-in: this test wants the real question asked
+    monkeypatch.setattr("texai.build._LAST_FINISHED_NS", finished)
+    assert Freshness(config_for(project)).stale() == "main.tex"
+    # Built here since, and it is dealt with.
+    finished[project] = int((NOW - 30) * 1e9)
+    assert Freshness(config_for(project)).stale() is None

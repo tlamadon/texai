@@ -551,7 +551,7 @@ export class PageAsk {
           })
         ).selection.source;
       if (this.ask !== a) return;
-      const response = await postJSON('/api/chat', {
+      const response = await postJSON('api/chat', {
         message: '',
         selections: [
           {
@@ -588,7 +588,7 @@ export class PageAsk {
 
   async stop() {
     try {
-      await postJSON('/api/interrupt', {});
+      await postJSON('api/interrupt', {});
       this._setStatus('Stopping…', 'busy');
     } catch (err) {
       this._setStatus(err.message || String(err), 'err');
@@ -711,7 +711,7 @@ export class PageAsk {
     this._setState('sending');
     this._setStatus('Putting it in place…', 'busy');
     try {
-      const response = await postJSON(`/api/turns/${a.offerTurn}/pick`, { offer, option });
+      const response = await postJSON(`api/turns/${a.offerTurn}/pick`, { offer, option });
       if (this.ask !== a) return;
       a.turnId = response.turn.id;
       this._startProgress(response.turn);
@@ -735,7 +735,7 @@ export class PageAsk {
     this._setState('sending');
     this._setStatus('Asking for fresh versions…', 'busy');
     try {
-      const response = await postJSON(`/api/turns/${a.offerTurn}/again`, {});
+      const response = await postJSON(`api/turns/${a.offerTurn}/again`, {});
       if (this.ask !== a) return;
       a.turnId = response.turn.id;
       a.offersEl.hidden = true;
@@ -758,7 +758,7 @@ export class PageAsk {
     if (!a || a.state !== 'choose') return;
     this._setStatus('Keeping them in the source…', 'busy');
     try {
-      await postJSON(`/api/turns/${a.offerTurn}/keep`, { offer });
+      await postJSON(`api/turns/${a.offerTurn}/keep`, { offer });
     } catch (err) {
       if (this.ask !== a) return;
       this._setStatus(err.message || String(err), 'err');

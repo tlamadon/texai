@@ -307,11 +307,11 @@ function loadKatex() {
   if (!katexLoad) {
     const link = document.createElement('link');
     link.rel = 'stylesheet';
-    link.href = '/static/vendor/katex/katex.min.css';
+    link.href = 'static/vendor/katex/katex.min.css';
     document.head.append(link);
     katexLoad = Promise.all([
       import('./vendor/katex/katex.mjs'),
-      getJSON('/api/macros').then((r) => r.macros || {}).catch(() => ({})),
+      getJSON('api/macros').then((r) => r.macros || {}).catch(() => ({})),
     ]).then(([module, macros]) => ({ katex: module.default, macros }));
   }
   return katexLoad;

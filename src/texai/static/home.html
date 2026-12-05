@@ -1,0 +1,66 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Workspaces — texai</title>
+  <meta name="theme-color" content="#2b2f36">
+  <link rel="icon" type="image/svg+xml" href="static/favicon.svg">
+  <link rel="apple-touch-icon" href="static/apple-touch-icon.png">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="stylesheet" href="static/styles.css">
+  <link rel="stylesheet" href="static/home.css">
+</head>
+<body class="home">
+  <header class="home-bar">
+    <img class="home-mark" src="static/favicon.svg" width="20" height="20" alt="">
+    <span class="brand">texai</span>
+    <span id="home-base" class="home-base" title="">&mdash;</span>
+    <div class="spacer"></div>
+    <span id="home-version" class="home-version"></span>
+    <form id="signout" method="post" action="signout" hidden>
+      <button type="submit" class="ghost" title="Forget the access token in this browser">Sign out</button>
+    </form>
+  </header>
+
+  <main class="home-main">
+    <div class="home-head">
+      <div>
+        <h1>Workspaces</h1>
+        <p class="home-lede">Each is one document: its PDF, its source, and its own
+          conversation with the agent.</p>
+      </div>
+      <button id="new-workspace" type="button" class="primary">New workspace</button>
+    </div>
+
+    <input id="home-find" class="home-find" type="search" hidden
+           placeholder="Find a workspace…" aria-label="Find a workspace">
+
+    <p id="home-empty" class="home-empty" hidden></p>
+    <ul id="workspaces" class="cards" aria-label="Workspaces"></ul>
+
+    <details id="put-away" class="put-away" hidden>
+      <summary>Put away <span id="put-away-count"></span></summary>
+      <ul id="workspaces-away" class="cards away" aria-label="Workspaces put away"></ul>
+    </details>
+  </main>
+
+  <!-- Making one: a directory under the server's, picked by walking to it. -->
+  <dialog id="picker" class="picker" aria-labelledby="picker-title">
+    <form id="picker-form" method="dialog">
+      <div class="picker-head">
+        <h2 id="picker-title">New workspace</h2>
+        <button type="submit" class="ghost icon" value="cancel" aria-label="Close">&times;</button>
+      </div>
+      <p class="picker-lede">Pick the directory of a LaTeX document under
+        <span id="picker-base" class="picker-base"></span>.</p>
+      <nav id="picker-crumbs" class="picker-crumbs" aria-label="Directory"></nav>
+      <p id="picker-problem" class="picker-problem" role="alert" hidden></p>
+      <ul id="picker-list" class="picker-list"></ul>
+    </form>
+  </dialog>
+
+  <div id="toast-stack" class="toast-stack" aria-live="polite"></div>
+  <script type="module" src="static/home.js"></script>
+</body>
+</html>

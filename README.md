@@ -57,6 +57,9 @@ back marked on the page for you to accept or reject.
   larger repository.
 - **Commit without leaving the page.** The agent reads the diff and writes the
   message; you edit it if you like, then commit, pull or push.
+- **Several papers, one address.** `texai serve` stays up and gives each
+  document a workspace of its own, with its own conversation, behind a page
+  that lists them: one bookmark for every paper, from any browser or a phone.
 
 The bridge that makes all of it work is SyncTeX — a pixel on page 7 becomes
 `sections/model.tex:143`, which is what the agent actually needs. SyncTeX stops
@@ -335,6 +338,11 @@ address, and requests without it are refused. Three things to know:
 
 This is plain HTTP, so dictation, which browsers allow only on HTTPS, stays
 unavailable on the other device.
+
+For more than one sitting, or more than one document, `texai serve` is the
+better fit: one address that stays the same, a token asked for once on each
+device, and HTTPS behind `tailscale serve` (see *Several documents, one
+address*).
 
 ### Saying it instead
 
@@ -1394,6 +1402,107 @@ says which, and why.
 `--build-cmd` is split with `shlex` and run without a shell, so `&&` and pipes
 are not supported — point it at a script if you need them.
 
+## Several documents, one address
+
+`texai main.tex` is one document on one port, started from a terminal each
+time. `texai serve` is a server to leave running:
+
+```bash
+texai serve ~/papers
+```
+
+It opens on a page of **workspaces**. A workspace is what one `texai main.tex`
+was: a directory, its document, how it is built, and its own conversation with
+the agent. Each is a card, the one worked in latest first; open one and it is
+the page this README describes, at an address of its own (`/w/<name>/`), with
+a house at the left of the toolbar to go back to the list. So a second paper
+is a second card, not a second terminal and a second port, and two can be open
+in two tabs with the agent at work in both.
+
+- **New workspace** walks the directory the server was started on. A
+  directory holding a document offers to open it (one button for each, where
+  there are several), and that makes the workspace and goes to it. Only what
+  is under that directory can be made one: the page may be reached from
+  another machine, and must not be a way to point the agent at any directory
+  you can read.
+- **Each has its own conversation**, and carries on the one it had last. A
+  workspace come back to from another browser, or after the server restarts,
+  is where it was left; **Which conversation** still switches or starts anew.
+- **Started when first opened, then kept.** Its PDF is built if it is not
+  there, and rebuilt when it falls behind, as for a single document. A dot on
+  the card says it is open on the server, and a pulsing one that the agent is
+  at work there.
+- **Rename** changes what it is called and not its address, so a bookmark goes
+  on working. **Put away** takes it off the page and stops it; going to it
+  brings it back. **Forget** takes it out of the list. None of the three
+  touches a file: the project, and the conversations kept in its `.texai`
+  directory, stay exactly as they are.
+- A card is a link: Ctrl- or middle-click opens the workspace in another tab.
+  With six or more there is a box to find one by name.
+
+The list is one small file for the machine, `~/.config/texai/workspaces.json`
+(`$XDG_CONFIG_HOME` is honoured; `TEXAI_CONFIG_DIR` puts it elsewhere). An entry
+may also say how its document is opened, with the names the command line uses
+for one document: `build_cmd`, `build_dir`, `pdf`, `agent`, `model`, `effort`.
+There is no page for those yet; edit the file.
+
+One directory is one workspace, so a paper and the talk beside it in the same
+directory cannot both be opened this way yet (see *Not built yet*).
+
+### From another browser, or a phone
+
+On its own `texai serve` listens on `127.0.0.1` and asks nobody who they are.
+To reach it from elsewhere, put it behind something that carries it there.
+With Tailscale:
+
+```bash
+texai serve ~/papers --allow-host mybox.tailnet-name.ts.net
+tailscale serve --bg 8765
+```
+
+`https://mybox.tailnet-name.ts.net/` is then the one address, from every
+device on the tailnet, and over HTTPS, so dictation works on a phone.
+(`--host` with an address of the machine works too, as for a single document,
+over plain HTTP.)
+
+- **It asks for an access token once it can be reached from elsewhere**: when
+  it is given a name with `--allow-host`, or an address with `--host`.
+- **Once on each device.** The link printed at startup carries the token. A
+  browser that comes without it is shown a page with one field to give it in,
+  marked as a password so a password manager fills it on the next device. The
+  cookie that remembers it lasts a year.
+- **The token is the same at every start**, so restarting the server signs
+  nobody out. It is made once and kept in `~/.config/texai/token`, readable by
+  you only; set `TEXAI_TOKEN` to use a passphrase of your own. To change it,
+  delete the file: every device is then asked again.
+- **The port is the one asked for, or none.** A single document moves to the
+  next free port when its own is taken; a server that is bookmarked says the
+  port is taken and stops.
+- **Names have to be named**, as for a single document. Reached under a name
+  it was not given, texai answers that it "does not answer to" that name:
+  that is the name to pass to `--allow-host`.
+- `--no-token` asks for none, for a tailnet that is only you.
+- **On a phone's home screen.** *Add to Home Screen* from the list, or from
+  any workspace, keeps the whole server as one application under texai's icon:
+  it opens on the list, and going between workspaces stays inside it.
+
+| Option | Default | Meaning |
+|---|---|---|
+| *directory* | the current one | where the documents are; only what is under it can be made a workspace |
+| `--port` | `8765` | port to listen on; that one or none |
+| `--host` | `127.0.0.1` | address of this machine to listen on |
+| `--allow-host` | none | a name the machine is reached by; repeatable. Naming one turns the access token on |
+| `--no-token` | off | ask for no access token, wherever it is reached from |
+| `--agent`, `--model`, `--effort`, `--no-quick` | as for one document | what every workspace is opened with, unless its entry says otherwise |
+| `--synctex` | `synctex` | path to the `synctex` executable |
+| `--no-update-check` | off | do not ask PyPI whether a newer texai is out |
+| `--open` | off | open the page in your browser |
+
+What is on the server is the same from every device: the files, the
+conversation, the comments, the changes waiting to be reviewed. What is not
+carried across yet is where you were, the page and the file open in the
+editor, and the view settings, which each browser keeps for itself.
+
 ## Without the agent
 
 Everything still works as a plain review tool. Every click is written to
@@ -1452,6 +1561,14 @@ absent.
 - On any other address it asks for an access token: a random one per run,
   carried by the printed link, kept in an `HttpOnly` cookie, compared in
   constant time. `--no-token` is the only way to switch that off.
+- `texai serve` holds the same door once, for the list and every workspace.
+  Its token is kept from start to start (`~/.config/texai/token`, mode 600, or
+  `TEXAI_TOKEN`) and is asked for as soon as it is given a name or an address
+  beyond loopback. Eight wrong tokens in five minutes stop the sign-in page
+  answering for a while.
+- A workspace can only be made of what is under the directory `texai serve`
+  was started on, links resolved first; the directory picker shows nothing
+  above it.
 - `synctex` and the build command are invoked with argument lists and
   `shell=False`. Nothing from the browser reaches a shell.
 - Every path — the PDF, whatever SyncTeX reports, every selection the browser
@@ -1534,6 +1651,7 @@ Each licence travels with its directory. Everything else here is MIT — see
 uv sync
 uv run pytest              # unit + orchestration tests
 tests/browser/run.sh       # layout regression checks (needs node + Chrome)
+tests/browser/workspaces.sh  # `texai serve` in a browser: the list, and a workspace under it
 ```
 
 The browser checks exist because every layout bug here has been invisible to
@@ -1547,6 +1665,9 @@ turns, so they cost nothing to run.
 src/texai/
   cli.py          argparse, the first build, and uvicorn
   access.py       the address listened on, the names answered to, the access token
+  workspaces.py   `texai serve`: the list of workspaces, and what may be made one
+  hub.py          `texai serve`: one application per workspace, behind one door
+  signin.py       the page that asks for the access token, once per device
   discover.py     working out the project from the one file you name
   demo.py         the two demo documents, copied out for --demo
   config.py       validated, root-confined paths and build settings
@@ -1598,6 +1719,8 @@ src/texai/
 
   static/         vanilla two-panel UI + vendored PDF.js, CodeMirror and KaTeX
     app.js          wiring: the viewer, the panel, and every click on the page
+    home.js         `texai serve`: the page of workspaces, and making one
+    favicon.svg     the icon; the PNGs beside it are drawn from it by docs/icons.sh
     viewer.js       the PDF.js viewer and its coordinate conversions
     chat.js         chips, the composer and the live agent stream
     ask.js          asking about a passage from the page
@@ -1669,10 +1792,16 @@ src/texai/
   sits on the page. Comments, change markers and navigation already use it;
   intents and provenance could hang off the same map. A slide-at-a-time view, and telling
   the agent when a slide overflows, belong here too.
-- **More for a small screen.** `--host` gets the page to a phone (see *On a
-  phone or a tablet*); HTTPS, which dictation needs there, is still left to a
-  proxy of your own. Picking a run of several sentences, and a slide-at-a-time
-  view, would suit a small screen too.
+- **More for workspaces.** `texai serve` gives each document a workspace (see
+  *Several documents, one address*). Still to come: two documents in one
+  directory, which wait on per-turn snapshots that are kept by directory;
+  where you were, the page and the open file, carried from one device to the
+  next; a page for a workspace's build and agent settings; stopping a
+  workspace nobody has looked at for a while; and making one by cloning a
+  repository, which is what a server in a container would start from.
+- **More for a small screen.** `texai serve` behind `tailscale serve` gets the
+  page to a phone over HTTPS. Picking a run of several sentences, and a
+  slide-at-a-time view, would suit a small screen too.
 - **Speech that stays on the machine.** Dictation uses the browser's
   recogniser (see *Saying it instead*), which in most browsers means a remote
   service, and none at all in some. A local transcriber, optional because it

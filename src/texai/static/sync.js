@@ -143,7 +143,7 @@ export class ScrollSync {
     this._asked.source = key;
 
     const found = await getJSON(
-      `/api/locate?file=${encodeURIComponent(file)}&line=${line}&scan=${SCAN_LINES}`
+      `api/locate?file=${encodeURIComponent(file)}&line=${line}&scan=${SCAN_LINES}`
     );
     // Still ours to move? The mode may have been switched off, or the other
     // pane may have taken over, while the lookup was in flight.
@@ -167,7 +167,7 @@ export class ScrollSync {
     if (key === this._asked.pdf) return;
     this._asked.pdf = key;
 
-    const where = await postJSON('/api/resolve', point);
+    const where = await postJSON('api/resolve', point);
     if (!this.on || !where?.file || this._driver === 'source') return;
 
     this._hush('source');

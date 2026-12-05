@@ -73,7 +73,7 @@ export class AgentSettingsMenu {
     this.toggle(false);
     if (next.model === this.state.model && next.effort === this.state.effort) return;
     try {
-      this.set(await postJSON('/api/agent/settings', next));
+      this.set(await postJSON('api/agent/settings', next));
     } catch (err) {
       showToast(err.message || String(err), { type: 'error' });
     }

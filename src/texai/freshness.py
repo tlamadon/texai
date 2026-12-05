@@ -80,7 +80,7 @@ class Freshness:
         # not "still being written", and must not hold the build off for good.
         if 0 <= time.time_ns() - newest < quiet * 1e9:
             return None
-        if newest <= last_build_finished_ns():
+        if newest <= last_build_finished_ns(self.config.build_dir):
             return None  # something has built since: it saw this change
         try:
             built = self.config.pdf_path.stat().st_mtime_ns

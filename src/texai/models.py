@@ -19,6 +19,8 @@ __all__ = [
     "ChatRequest",
     "PickRequest",
     "AgentSettings",
+    "WorkspaceCreate",
+    "WorkspaceChange",
 ]
 
 # A PDF page cannot exceed 200in = 14400pt; allow a little slack and reject the
@@ -321,3 +323,22 @@ class CommitRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     message: str = Field(min_length=1, max_length=4000)
+
+
+class WorkspaceCreate(BaseModel):
+    """A workspace to make (see texai.workspaces): a directory or a .tex under
+    the directory the server was started on."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    path: str = Field(max_length=4096)
+    name: str | None = Field(default=None, max_length=200)
+    # Which .tex, where the directory holds several documents.
+    document: str | None = Field(default=None, max_length=255)
+
+
+class WorkspaceChange(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    name: str | None = Field(default=None, max_length=200)
+    putAway: bool | None = None

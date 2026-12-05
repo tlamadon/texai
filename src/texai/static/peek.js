@@ -64,7 +64,7 @@ export class PeekPanel {
     };
     this.onEdit = null; // (file, line): open the annotation in the editor
     this.onShowInPaper = null; // (location): move the main page to a labelled spot
-    this.pdfUrl = () => '/api/pdf'; // this paper's PDF, as currently built
+    this.pdfUrl = () => 'api/pdf'; // this paper's PDF, as currently built
     this.token = 0;
     this.loadedUrl = null;
     this.hits = null; // {page, rects(entry) -> page-pixel rects}
@@ -98,7 +98,7 @@ export class PeekPanel {
     try {
       // The source as the margin already has it, parsed by the server: the
       // annotation's own text is only its free-text note.
-      answer = await postJSON('/api/provenance', { source });
+      answer = await postJSON('api/provenance', { source });
     } catch (err) {
       if (token !== this.token) return;
       this._only(null);
@@ -226,7 +226,7 @@ export class PeekPanel {
       if (token !== this.token) return;
       this._status(option === null ? 'Dismissing…' : 'Putting it in place…', '');
       try {
-        await postJSON('/api/proposals', {
+        await postJSON('api/proposals', {
           file: item.file,
           id: item.id || '',
           line: item.line,

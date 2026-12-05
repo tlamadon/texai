@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
+  <!-- texai: the nib of a fountain pen, its point pressing the spark that
+       stands for the agent. The PNGs beside this file are drawn from it by
+       docs/icons.sh; after a change here, run that again. -->
+  <rect id="tile" x="1" y="1" width="30" height="30" rx="7" fill="#23272d" stroke="#3a4049"/>
+  <path fill="#4c8dff" d="M10.8 2Q10.8 10.8 19.6 10.8Q10.8 10.8 10.8 19.6Q10.8 10.8 2 10.8Q10.8 10.8 10.8 2Z"/>
+  <clipPath id="inside"><rect x="1" y="1" width="30" height="30" rx="7"/></clipPath>
+  <g clip-path="url(#inside)">
+    <!-- Drawn point down, then turned to point up and left at the spark. -->
+    <g transform="translate(4.04 4.04) rotate(135 16 16)">
+      <!-- A gap of the tile's colour around the nib, so it lies over the spark. -->
+      <path id="nib" fill="#23272d" stroke="#23272d" stroke-width="2.6" stroke-linejoin="round"
+            d="M12.8 2.5H19.2C19.2 5.9 21.6 9 21.6 12.6C21.6 15.14 20.48 17.37 16 28.5C11.52 17.37 10.4 15.14 10.4 12.6C10.4 9 12.8 5.9 12.8 2.5Z"/>
+      <path fill="#e7eaee"
+            d="M12.8 2.5H19.2C19.2 5.9 21.6 9 21.6 12.6C21.6 15.14 20.48 17.37 16 28.5C11.52 17.37 10.4 15.14 10.4 12.6C10.4 9 12.8 5.9 12.8 2.5Z"/>
+      <path stroke="#23272d" stroke-width="1.12" stroke-linecap="round" d="M16 15.26V27"/>
+      <circle cx="16" cy="13.4" r="1.46" fill="#23272d"/>
+    </g>
+  </g>
+</svg>

@@ -41,7 +41,7 @@ export class ProjectSources {
 
   /** `{ files, rootTex }`, fetched once. */
   async files() {
-    if (!this.listing) this.listing = await getJSON('/api/source/files');
+    if (!this.listing) this.listing = await getJSON('api/source/files');
     return this.listing;
   }
 
@@ -49,7 +49,7 @@ export class ProjectSources {
     if (this.texts.has(file)) return this.texts.get(file);
     let text = '';
     try {
-      text = (await getJSON(`/api/source?file=${encodeURIComponent(file)}`)).text || '';
+      text = (await getJSON(`api/source?file=${encodeURIComponent(file)}`)).text || '';
     } catch {
       text = ''; // a file that cannot be read simply has no headings
     }

@@ -37,25 +37,35 @@ MAX_OUTPUT_CHARS = 20_000
 
 
 # Builds in flight, by an id of their own, so an interrupt can say what it is
-# waiting for rather than appearing to hang.
-_RUNNING: dict[int, float] = {}
+# waiting for rather than appearing to hang: when each started, and where it
+# runs. Where matters once one process serves several documents (texai.hub):
+# a build of one paper says nothing about another's.
+_RUNNING: dict[int, tuple[float, Path]] = {}
 _BUILD_IDS = itertools.count(1)
 
 
-def running_builds() -> list[float]:
-    """How long each build currently running has been going, in seconds."""
+def running_builds(cwd: Path | None = None) -> list[float]:
+    """How long each build currently running has been going, in seconds: every
+    one of them, or those running in ``cwd``."""
     now = time.monotonic()
-    return sorted((now - started for started in _RUNNING.values()), reverse=True)
+    return sorted(
+        (now - started for started, where in _RUNNING.values() if cwd is None or where == cwd),
+        reverse=True,
+    )
 
 
-# When the last build ended, however it went: what texai.freshness compares a
-# changed source against, so that one change is not built for twice.
-_LAST_FINISHED_NS = 0
+# When the last build ended in each directory, however it went: what
+# texai.freshness compares a changed source against, so that one change is not
+# built for twice.
+_LAST_FINISHED_NS: dict[Path, int] = {}
 
 
-def last_build_finished_ns() -> int:
-    """Wall-clock time the most recent build finished, or 0 before any has."""
-    return _LAST_FINISHED_NS
+def last_build_finished_ns(cwd: Path | None = None) -> int:
+    """Wall-clock time the most recent build finished, or 0 before any has:
+    anywhere, or in ``cwd``."""
+    if cwd is None:
+        return max(_LAST_FINISHED_NS.values(), default=0)
+    return _LAST_FINISHED_NS.get(cwd, 0)
 
 
 class BuildError(RuntimeError):
@@ -289,7 +299,7 @@ async def run_build(
     """
     note(f"building — {reason}…")
     build_id = next(_BUILD_IDS)
-    _RUNNING[build_id] = time.monotonic()
+    _RUNNING[build_id] = (time.monotonic(), cwd)
     started = time.monotonic()
 
     try:
@@ -316,8 +326,7 @@ async def run_build(
             stdout, _ = await process.communicate()
     finally:
         _RUNNING.pop(build_id, None)
-        global _LAST_FINISHED_NS
-        _LAST_FINISHED_NS = time.time_ns()
+        _LAST_FINISHED_NS[cwd] = time.time_ns()
 
     output = (stdout or b"").decode("utf-8", errors="replace")[-MAX_OUTPUT_CHARS:]
     ok = not timed_out and process.returncode == 0

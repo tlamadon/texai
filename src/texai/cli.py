@@ -26,6 +26,7 @@ from .doctor import remedy, report
 from .doctor import run as run_doctor
 from .events import EventBus
 from .freshness import Freshness
+from .hub import Hub, Settings, create_hub
 from .paths import PathOutsideRootError
 from .server import create_app
 from .synctex import synctex_data_file
@@ -33,8 +34,17 @@ from .quick import QuickSession
 from .sessions import last_session
 from .timing import timings_path
 from .update import UpdateCheck
+from .workspaces import WORKSPACES_FILENAME, Registry, WorkspaceError, config_dir, stored_token
 
-__all__ = ["main", "build_parser", "build_missing_pdf", "rebuild_stale_pdf", "pending_work"]
+__all__ = [
+    "main",
+    "build_parser",
+    "build_serve_parser",
+    "build_missing_pdf",
+    "rebuild_stale_pdf",
+    "pending_work",
+    "serve",
+]
 
 HOST = LOOPBACK  # where it listens unless --host says otherwise
 DEFAULT_PORT = 8765
@@ -43,6 +53,9 @@ PORT_SCAN = 20
 
 # `texai doctor`: check the machine instead of opening a document.
 DOCTOR = "doctor"
+
+# `texai serve`: a server that stays up, with a workspace for each document.
+SERVE = "serve"
 
 # `--resume` on its own: whichever conversation texai had here last.
 LAST_SESSION = "last"
@@ -64,7 +77,9 @@ def build_parser() -> argparse.ArgumentParser:
             "the .tex to work on, or the .pdf it builds, or a directory holding one "
             "(default: the document in the current directory). Everything else is "
             "inferred from it. `texai doctor` checks instead that TeX, SyncTeX and "
-            "the agent are installed, and says how to install what is not."
+            "the agent are installed, and says how to install what is not. "
+            "`texai serve [DIRECTORY]` is a server for several documents, each a "
+            "workspace at one address (see `texai serve --help`)."
         ),
     )
     parser.add_argument(
@@ -189,10 +204,14 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def _find_port(preferred: int, host: str = HOST) -> int:
-    """Return ``preferred`` if free on ``host``, else the next free port in a small range."""
+def _find_port(preferred: int, host: str = HOST, scan: int = PORT_SCAN) -> int:
+    """Return ``preferred`` if free on ``host``, else the next free port in a small range.
+
+    ``scan=1`` is that port or none: a server that is bookmarked cannot turn
+    up one port along because something else was on its own.
+    """
     family = socket.AF_INET6 if ":" in host else socket.AF_INET
-    for candidate in range(preferred, preferred + PORT_SCAN):
+    for candidate in range(preferred, preferred + scan):
         with socket.socket(family, socket.SOCK_STREAM) as sock:
             sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
             try:
@@ -208,9 +227,12 @@ def _find_port(preferred: int, host: str = HOST) -> int:
                     ) from exc
                 continue
             return candidate
-    raise SystemExit(
-        f"texai: no free port in {preferred}..{preferred + PORT_SCAN - 1} on {host}"
-    )
+    if scan == 1:
+        raise SystemExit(
+            f"texai: port {preferred} on {host} is taken — is texai already serving there? "
+            "(--port picks another.)"
+        )
+    raise SystemExit(f"texai: no free port in {preferred}..{preferred + scan - 1} on {host}")
 
 
 def build_missing_pdf(config: AppConfig) -> str | None:
@@ -292,6 +314,9 @@ def rebuild_stale_pdf(config: AppConfig) -> bool:
 
 
 def main(argv: list[str] | None = None) -> int:
+    given = sys.argv[1:] if argv is None else list(argv)
+    if given[:1] == [SERVE] and not Path(SERVE).exists():
+        return serve(given[1:])
     parser = build_parser()
     args = parser.parse_args(argv)
     if args.resume and args.document is None and Path(args.resume).exists():
@@ -464,6 +489,161 @@ def _relative(path: Path | None, root: Path) -> str:
         return str(path)
 
 
+def build_serve_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="texai serve",
+        description=(
+            "Serve several documents from one address: each is a workspace, with its "
+            "own PDF, source and conversation with the agent, opened and made from a "
+            "page that lists them. Meant to be left running."
+        ),
+    )
+    parser.add_argument(
+        "directory",
+        nargs="?",
+        default=".",
+        help=(
+            "where the documents are (default: the current directory). Only what is "
+            "under it can be made a workspace."
+        ),
+    )
+    parser.add_argument(
+        "--port",
+        type=int,
+        default=DEFAULT_PORT,
+        help=f"port to listen on (default: {DEFAULT_PORT}); that one or none, so the "
+        "address stays the same",
+    )
+    parser.add_argument(
+        "--host",
+        default=HOST,
+        metavar="ADDRESS",
+        help=(
+            f"address of this machine to listen on (default: {HOST}). Leave it there "
+            "behind `tailscale serve` or a proxy, and name the machine with --allow-host."
+        ),
+    )
+    parser.add_argument(
+        "--allow-host",
+        action="append",
+        default=[],
+        metavar="NAME",
+        help=(
+            "a name this machine is reached by (its name on the tailnet, say). Repeatable. "
+            "Naming one means the server is reached from elsewhere, so it then asks for "
+            "the access token."
+        ),
+    )
+    parser.add_argument(
+        "--no-token",
+        action="store_true",
+        help="ask for no access token, wherever it is reached from. Anyone who can reach "
+        "it can then have the agent edit what is under the directory.",
+    )
+    parser.add_argument(
+        "--agent",
+        choices=AGENT_KINDS,
+        default=AGENT_KINDS[0],
+        help="which coding agent edits the documents (default: claude)",
+    )
+    parser.add_argument("--model", default=None, help="model for the agent (default: its own)")
+    parser.add_argument(
+        "--effort", default=None, metavar="LEVEL", help="how hard the agent thinks (default: its own)"
+    )
+    parser.add_argument(
+        "--no-quick",
+        action="store_true",
+        help="send requests about one marked passage to the agent too (see `texai --help`)",
+    )
+    parser.add_argument(
+        "--synctex", default="synctex", help="synctex executable (default: synctex)"
+    )
+    parser.add_argument(
+        "--no-update-check",
+        action="store_true",
+        help="do not ask PyPI whether a newer texai is out",
+    )
+    parser.add_argument("--open", action="store_true", help="open the page in a browser")
+    return parser
+
+
+def serve(argv: list[str]) -> int:
+    """``texai serve``: the page of workspaces, and each of them under it."""
+    parser = build_serve_parser()
+    args = parser.parse_args(argv)
+    levels = CODEX_EFFORT_LEVELS if args.agent == "codex" else EFFORT_LEVELS
+    if args.effort and args.effort not in levels:
+        parser.error(f"--effort for {args.agent} must be one of: {', '.join(levels)}")
+
+    try:
+        registry = Registry(args.directory)
+    except NotADirectoryError as exc:
+        print(f"texai: {exc}", file=sys.stderr)
+        return 2
+
+    for check in doctor_checks(args.agent, args.synctex):
+        if check.required and not check.ok:
+            warn(f"warning: {remedy(check)}")
+
+    port = _find_port(args.port, args.host, scan=1)
+    # Reached from elsewhere, by its address or under a name it was given, it
+    # asks who is there; on this machine alone it does not.
+    elsewhere = bool(args.allow_host) or not Access.create(args.host).loopback
+    try:
+        token: bool | str = stored_token() if elsewhere and not args.no_token else False
+    except WorkspaceError as exc:
+        print(f"texai: {exc}", file=sys.stderr)
+        return 2
+    access = Access.create(args.host, port, allow=args.allow_host, token=token)
+    if elsewhere and access.token is None:
+        warn(
+            "warning: reachable from other machines with no access token. Anyone who can "
+            f"reach it can have the agent edit what is under {registry.base}."
+        )
+
+    available, reason = agent_status(args.agent)
+    count = len(registry.list())
+    lines = [
+        f"texai {__version__} — workspaces",
+        f"  under:      {registry.base}",
+        f"  workspaces: {count} (listed in {config_dir() / WORKSPACES_FILENAME})",
+        f"  agent:      {args.agent}{_agent_settings(args)} — "
+        f"{'ready' if available else f'disabled: {reason}'}",
+        f"  address:    {access.url()}",
+    ]
+    if access.token is not None:
+        lines.append(
+            "  token:      in the link above, and the same at every start; a browser that "
+            "comes without it is asked for it once"
+        )
+    for name in args.allow_host:
+        lines.append(f"  also at:    {name}")
+    lines.append("  Ctrl-C to stop.")
+    print("\n".join(lines), flush=True)
+
+    if args.open:
+        webbrowser.open(access.url())
+
+    import uvicorn  # imported late so --help stays fast
+
+    hub = Hub(
+        registry,
+        access,
+        Settings(
+            agent=args.agent,
+            model=args.model,
+            effort=args.effort,
+            quick=not args.no_quick,
+            synctex=args.synctex,
+            update_check=None if args.no_update_check else UpdateCheck(__version__),
+        ),
+    )
+    server = _announcing_server(uvicorn, create_hub(hub), port, args.host)
+    server.run()
+    note("stopped.")
+    return 0
+
+
 def pending_work(app: Any) -> str:
     """What is in flight, phrased for the line an interrupt prints."""
     parts: list[str] = []
@@ -473,6 +653,9 @@ def pending_work(app: Any) -> str:
     controller = getattr(getattr(app, "state", None), "turns", None)
     if controller is not None and getattr(controller, "busy", False):
         parts.append("the agent is mid-turn")
+    hub = getattr(getattr(app, "state", None), "hub", None)
+    if hub is not None and hub.pending():
+        parts.append(f"the agent is mid-turn in {', '.join(hub.pending())}")
     return ", ".join(parts)
 
 

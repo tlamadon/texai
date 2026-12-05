@@ -40,7 +40,7 @@ export class CommentBox {
     this.box = null; // {node, place(), highlights}
     this.author = '';
     this.onEdit = null; // (file, line): open the source there
-    getJSON('/api/info')
+    getJSON('api/info')
       .then((info) => {
         this.author = info.author || '';
       })
@@ -170,7 +170,7 @@ export class CommentBox {
     let where = null;
     const composer = this._composer('Add a comment…', 'Comment', async (text) => {
       if (!where) throw new Error('Could not find this passage in the source.');
-      await postJSON('/api/comments', { action: 'add', file: where.file, line: where.line, text });
+      await postJSON('api/comments', { action: 'add', file: where.file, line: where.line, text });
       this.close();
       showToast(`Comment added at ${where.file}:${where.line}.`);
     });
@@ -211,7 +211,7 @@ export class CommentBox {
       // A block of a slide knows where it comes from; anything else is asked.
       where =
         passage.source ??
-        (await postJSON('/api/resolve', {
+        (await postJSON('api/resolve', {
           page: passage.page,
           x: Number(passage.point.x.toFixed(3)),
           y: Number(passage.point.y.toFixed(3)),
@@ -244,7 +244,7 @@ export class CommentBox {
     const { node } = this._shell(`${name} · ${root.file}:${root.line}`);
 
     const act = async (action, message, extra = {}) => {
-      await postJSON('/api/comments', {
+      await postJSON('api/comments', {
         action,
         file: message.file,
         line: message.line,

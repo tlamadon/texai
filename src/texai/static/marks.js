@@ -307,7 +307,7 @@ export class MarksLayer {
     try {
       // Session-scoped: every change still pending review, not just the last
       // turn's, and always described against the state the review started from.
-      const data = await getJSON('/api/changes');
+      const data = await getJSON('api/changes');
       this.marks = data.marks || [];
       this.pending = data.pending || 0;
     } catch {
@@ -318,7 +318,7 @@ export class MarksLayer {
       // Accepting empties the list, and the refresh that follows draws that.
       this._accepting = true;
       try {
-        await postJSON('/api/changes/accept-all', {});
+        await postJSON('api/changes/accept-all', {});
         this.marks = [];
         this.pending = 0;
       } catch {
@@ -333,7 +333,7 @@ export class MarksLayer {
 
   async acceptAll() {
     try {
-      const { accepted } = await postJSON('/api/changes/accept-all', {});
+      const { accepted } = await postJSON('api/changes/accept-all', {});
       showToast(accepted ? `Accepted ${accepted} change${accepted === 1 ? '' : 's'}.` : 'Nothing pending.');
       await this.refresh();
     } catch (err) {
@@ -601,7 +601,7 @@ export class MarksLayer {
   async _act(mark, action, button, body = {}) {
     button.disabled = true;
     try {
-      await postJSON(`/api/changes/${mark.id}/${action}`, body);
+      await postJSON(`api/changes/${mark.id}/${action}`, body);
       if (action === 'accept') {
         // Final: it leaves the review, and its mark goes with it.
         this.state.delete(mark.id);

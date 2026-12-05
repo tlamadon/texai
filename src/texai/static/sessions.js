@@ -80,7 +80,7 @@ export class SessionMenu {
 
   async refresh() {
     try {
-      this.state = await getJSON('/api/sessions');
+      this.state = await getJSON('api/sessions');
     } catch {
       return this.state;
     }
@@ -116,7 +116,7 @@ export class SessionMenu {
   async switchTo(sessionId) {
     this.toggle(false);
     try {
-      await postJSON('/api/sessions/switch', { sessionId });
+      await postJSON('api/sessions/switch', { sessionId });
     } catch (err) {
       showToast(err.message || String(err), { type: 'error' });
       return;
@@ -223,7 +223,7 @@ export class SessionMenu {
 
 /** What was said in a saved conversation, folded away under one line. */
 export async function pastConversation(sessionId) {
-  const { messages } = await getJSON(`/api/sessions/${encodeURIComponent(sessionId)}/messages`);
+  const { messages } = await getJSON(`api/sessions/${encodeURIComponent(sessionId)}/messages`);
   if (!messages?.length) return null;
   const box = el('details', 'session-past');
   const replies = messages.filter((m) => m.role === 'user').length;

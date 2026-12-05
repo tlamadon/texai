@@ -524,7 +524,7 @@ async function goTo(file, line, { quiet = false, phrases = [] } = {}) {
   const token = ++revealToken;
   try {
     const found = await getJSON(
-      `/api/locate?file=${encodeURIComponent(file)}&line=${encodeURIComponent(line)}`
+      `api/locate?file=${encodeURIComponent(file)}&line=${encodeURIComponent(line)}`
     );
     if (token !== revealToken) return null;
     // Plenty of source lines produce no output — comments, \begin{document},
@@ -546,7 +546,7 @@ notes.onEdit = (file, line) => editAt(file, line);
 
 // What backs a sentence, opened in the Peek tab beside the page.
 const peek = new PeekPanel();
-peek.pdfUrl = () => `/api/pdf?v=${encodeURIComponent(pdfVersion ?? 'initial')}`;
+peek.pdfUrl = () => `api/pdf?v=${encodeURIComponent(pdfVersion ?? 'initial')}`;
 peek.onEdit = (file, line) => editAt(file, line);
 peek.onShowInPaper = (location) => showLocation(location);
 notes.onPeek = (item) => {
@@ -571,7 +571,7 @@ editor.onExternalize = async () => {
   }
   if (!window.confirm('Move every %@src and comment into annotations.jsonl, leaving a marker on each sentence?')) return;
   try {
-    const done = await postJSON('/api/annotations/externalize', {});
+    const done = await postJSON('api/annotations/externalize', {});
     if (!done.moved) {
       showToast('No inline sources or comments to move.');
       return;
@@ -617,7 +617,7 @@ function showEmpty(message, isError = false) {
 async function loadPdf(version, { preserveView = false } = {}) {
   const state = preserveView ? viewer.getViewState() : null;
   // The version tag busts both the browser cache and any stale worker copy.
-  const url = `/api/pdf?v=${encodeURIComponent(version ?? 'initial')}`;
+  const url = `api/pdf?v=${encodeURIComponent(version ?? 'initial')}`;
   await viewer.load(url);
   if (state) viewer.applyViewState(state);
   pdfVersion = version;
@@ -653,7 +653,7 @@ async function poll() {
   if (polling) return; // a reload may outlive one tick
   polling = true;
   try {
-    const status = await getJSON('/api/status');
+    const status = await getJSON('api/status');
     setConnected(true);
     if (!status.exists) {
       showEmpty('PDF is missing — waiting for it to be rebuilt…', true);
@@ -727,7 +727,7 @@ async function openPickedSource(passage) {
     return;
   }
   try {
-    const where = await postJSON('/api/resolve', {
+    const where = await postJSON('api/resolve', {
       page: passage.page,
       x: Number(passage.point.x.toFixed(3)),
       y: Number(passage.point.y.toFixed(3)),
@@ -778,7 +778,7 @@ async function recordSelection({ page, point, word, selectedText }) {
     els.copyRef.disabled = false;
     return { selection: lastSelection, message: `Selected ${source.file}:${source.line}` };
   }
-  const result = await postJSON('/api/select', {
+  const result = await postJSON('api/select', {
     page,
     x: Number(point.x.toFixed(3)),
     y: Number(point.y.toFixed(3)),
@@ -823,7 +823,7 @@ function resolvePoint(entry, clientX, clientY) {
   const source = slides?.sourceAt(entry.num, point);
   if (source) return Promise.resolve({ ...source, why: '' });
   const word = viewer.wordAtClientPoint(clientX, clientY);
-  return postJSON('/api/resolve', {
+  return postJSON('api/resolve', {
     page: entry.num,
     x: Number(point.x.toFixed(3)),
     y: Number(point.y.toFixed(3)),
@@ -1070,7 +1070,7 @@ let update = null;
 
 async function checkForUpdate() {
   try {
-    update = await getJSON('/api/update');
+    update = await getJSON('api/update');
   } catch {
     return; // an older server, or none: nothing to show
   }
@@ -1118,7 +1118,7 @@ async function boot() {
   }
   refreshContents();
   try {
-    const info = await getJSON('/api/info');
+    const info = await getJSON('api/info');
     els.pdfName.textContent = info.pdf;
     els.pdfName.title = `${info.root}/${info.pdf}`;
     els.download.download = info.pdf.split('/').pop();
@@ -1128,13 +1128,28 @@ async function boot() {
     editor.setPlaceScope(info.root);
     editor.configureCompletion(info.completion || { available: false });
     document.title = `${info.pdf} — texai`;
+    if (info.workspace) {
+      // One of several on this server: named for what it is, with the way
+      // back to the others where the eye starts.
+      const home = document.getElementById('home-link');
+      home.href = info.workspace.home;
+      home.title = `All workspaces (this one is ${info.workspace.name})`;
+      home.hidden = false;
+      document.title = `${info.workspace.name} — texai`;
+      // Kept on a phone's home screen from here, the application is the whole
+      // server and not this one workspace: its manifest and its icon are the
+      // server's, which are also the ones given without signing in.
+      for (const link of document.querySelectorAll('link[rel="manifest"], link[rel="apple-touch-icon"]')) {
+        link.href = info.workspace.home + link.getAttribute('href');
+      }
+    }
   } catch (err) {
     showEmpty(`Cannot reach the texai server: ${err.message}`, true);
     return;
   }
 
   try {
-    const previous = await getJSON('/api/selection');
+    const previous = await getJSON('api/selection');
     lastSelection = previous;
     els.copyRef.disabled = false;
   } catch {

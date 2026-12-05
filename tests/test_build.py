@@ -1,3 +1,4 @@
+import asyncio
 import sys
 from pathlib import Path
 
@@ -181,3 +182,27 @@ def test_an_explicit_build_command_is_left_alone(tmp_path: Path):
     root = tmp_path / "main.tex"
     root.write_text("\\documentclass{article}\n\\usepackage{fontspec}\n")
     assert resolve_command("latexmk -pdf main.tex", root) == ["latexmk", "-pdf", "main.tex"]
+
+
+async def test_what_is_known_of_a_build_is_known_of_its_directory(tmp_path: Path):
+    """One process may serve several documents (texai serve): a build of one
+    must not pass for a build of another."""
+    from texai.build import last_build_finished_ns, running_builds
+
+    here, there = tmp_path / "here", tmp_path / "there"
+    here.mkdir()
+    there.mkdir()
+    before = last_build_finished_ns()
+
+    script = here / "slow.py"
+    script.write_text("import time; time.sleep(0.6)\n")
+    slow = asyncio.create_task(run_build([sys.executable, str(script)], here))
+    await asyncio.sleep(0.3)
+    assert len(running_builds(here)) == 1 and running_builds(there) == []
+    assert len(running_builds()) >= 1  # everything, for the line an interrupt prints
+    await slow
+
+    assert running_builds(here) == []
+    assert last_build_finished_ns(here) > before
+    assert last_build_finished_ns(there) == 0
+    assert last_build_finished_ns() == last_build_finished_ns(here)

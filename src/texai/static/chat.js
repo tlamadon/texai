@@ -118,7 +118,7 @@ export class ChatPanel {
 
   async start() {
     try {
-      const info = await getJSON('/api/info');
+      const info = await getJSON('api/info');
       this.agent = info.agent || { available: false, reason: 'unknown' };
       this.settings.set(this.agent);
       this._renderStatus();
@@ -128,7 +128,7 @@ export class ChatPanel {
     await this.sessions.refresh();
 
     try {
-      const history = await getJSON('/api/turns');
+      const history = await getJSON('api/turns');
       for (const turn of history.turns) {
         this._noteTurnSession(turn);
         if (turn.status === 'running') {
@@ -345,7 +345,7 @@ export class ChatPanel {
 
     this._setBusy(true);
     try {
-      await postJSON('/api/chat', { message, selections });
+      await postJSON('api/chat', { message, selections });
       this.els.input.value = '';
       this.clearChips();
     } catch (err) {
@@ -370,7 +370,7 @@ export class ChatPanel {
     }
     this._setBusy(true);
     try {
-      await postJSON('/api/chat', { message, selections: [] });
+      await postJSON('api/chat', { message, selections: [] });
       return true;
     } catch (err) {
       this._setBusy(false);
@@ -381,7 +381,7 @@ export class ChatPanel {
 
   async interrupt() {
     try {
-      await postJSON('/api/interrupt', {});
+      await postJSON('api/interrupt', {});
       showToast('Asked the agent to stop.');
     } catch (err) {
       showToast(err.message || String(err), { type: 'error' });
@@ -430,7 +430,7 @@ export class ChatPanel {
   /* ---------------- event stream ---------------- */
 
   _connect() {
-    const source = new EventSource(`/api/events?since=${this.lastEventId}`);
+    const source = new EventSource(`api/events?since=${this.lastEventId}`);
     source.onmessage = (event) => {
       let payload;
       try {
@@ -526,7 +526,7 @@ export class ChatPanel {
   /** Re-badge every turn from the server's view of the review. */
   async _refreshTurnStates() {
     try {
-      const { turns } = await getJSON('/api/turns');
+      const { turns } = await getJSON('api/turns');
       for (const turn of turns) {
         const card = this.cards.get(turn.id);
         if (card) this._badge(card, turn);
@@ -752,21 +752,21 @@ export class ChatPanel {
         // a pick that does not build is rolled back.
         onPick: async (i) => {
           try {
-            await postJSON(`/api/turns/${turn.id}/pick`, { offer: k, option: i });
+            await postJSON(`api/turns/${turn.id}/pick`, { offer: k, option: i });
           } catch (err) {
             showToast(err.message || String(err), { type: 'error' });
           }
         },
         onKeep: async () => {
           try {
-            await postJSON(`/api/turns/${turn.id}/keep`, { offer: k });
+            await postJSON(`api/turns/${turn.id}/keep`, { offer: k });
           } catch (err) {
             showToast(err.message || String(err), { type: 'error' });
           }
         },
         onAgain: async () => {
           try {
-            await postJSON(`/api/turns/${turn.id}/again`, {});
+            await postJSON(`api/turns/${turn.id}/again`, {});
           } catch (err) {
             showToast(err.message || String(err), { type: 'error' });
           }
@@ -803,7 +803,7 @@ export class ChatPanel {
           return;
         }
         try {
-          const full = await getJSON(`/api/turns/${turn.id}`);
+          const full = await getJSON(`api/turns/${turn.id}`);
           diffNode = renderDiff(full.changes);
           card.footer.append(diffNode);
           diffButton.textContent = 'Hide diff';
@@ -818,7 +818,7 @@ export class ChatPanel {
         revert.addEventListener('click', async () => {
           revert.disabled = true;
           try {
-            await postJSON(`/api/turns/${turn.id}/revert`, {});
+            await postJSON(`api/turns/${turn.id}/revert`, {});
             showToast('Reverted.');
           } catch (err) {
             revert.disabled = false;

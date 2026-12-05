@@ -55,7 +55,7 @@ export class ParagraphGuide {
 
   async refresh() {
     try {
-      const data = await getJSON('/api/paragraphs');
+      const data = await getJSON('api/paragraphs');
       this.bars = data.bars || [];
       this.palette = data.palette || this.palette;
       this.onAnnotations?.(data.annotations || []);

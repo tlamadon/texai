@@ -146,7 +146,7 @@ export class SlideBlocks {
 
   async refresh() {
     try {
-      const data = await getJSON('/api/slides');
+      const data = await getJSON('api/slides');
       this.frames = data.frames || [];
     } catch {
       // A PDF mid-rebuild: keep what we had; the next build replaces it.

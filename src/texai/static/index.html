@@ -4,15 +4,27 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>texai</title>
-  <link rel="stylesheet" href="/static/vendor/pdfjs/text_layer.css">
-  <link rel="stylesheet" href="/static/vendor/codemirror/codemirror.css">
-  <link rel="stylesheet" href="/static/styles.css">
+  <meta name="theme-color" content="#2b2f36">
+  <link rel="icon" type="image/svg+xml" href="static/favicon.svg">
+  <link rel="apple-touch-icon" href="static/apple-touch-icon.png">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="stylesheet" href="static/vendor/pdfjs/text_layer.css">
+  <link rel="stylesheet" href="static/vendor/codemirror/codemirror.css">
+  <link rel="stylesheet" href="static/styles.css">
 </head>
 <body>
   <div class="app">
     <!-- ---------------- canvas: the rendered document ---------------- -->
     <section class="canvas-pane">
       <header class="toolbar">
+        <!-- One of several workspaces (`texai serve`): the way back to the list. -->
+        <a id="home-link" class="icon home-link" hidden title="All workspaces"
+           aria-label="All workspaces">
+          <svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true">
+            <path fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"
+                  stroke-linejoin="round" d="M2.5 7.5 8 2.5l5.5 5M4 6.5v7h8v-7"/>
+          </svg>
+        </a>
         <span class="brand">texai</span>
         <button id="update-pill" type="button" class="ghost icon update-pill" hidden>
           <svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true">
@@ -360,9 +372,9 @@
 
   <div id="toast-stack" class="toast-stack" aria-live="polite"></div>
 
-  <script src="/static/vendor/codemirror/codemirror.js"></script>
-  <script src="/static/vendor/codemirror/stex.js"></script>
-  <script src="/static/vendor/codemirror/matchbrackets.js"></script>
-  <script type="module" src="/static/app.js"></script>
+  <script src="static/vendor/codemirror/codemirror.js"></script>
+  <script src="static/vendor/codemirror/stex.js"></script>
+  <script src="static/vendor/codemirror/matchbrackets.js"></script>
+  <script type="module" src="static/app.js"></script>
 </body>
 </html>

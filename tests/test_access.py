@@ -110,3 +110,18 @@ def test_the_default_is_still_loopback_only(config: AppConfig):
 def test_an_address_the_machine_does_not_have_is_said_plainly():
     with pytest.raises(SystemExit, match="not an address of this machine"):
         _find_port(8765, "203.0.113.9")
+
+
+def test_the_icon_is_given_without_the_token(config: AppConfig):
+    """What a phone asks for on its own, to keep texai on its home screen."""
+    access = Access.create(TAILNET, 8765)
+    client = client_for(config, access, TAILNET)
+
+    assert client.get("/static/favicon.svg").status_code == 200
+    assert client.get("/static/apple-touch-icon.png").status_code == 200
+    manifest = client.get("/manifest.webmanifest")
+    assert manifest.status_code == 200 and manifest.json()["name"] == "texai"
+    # And nothing else is.
+    assert client.get("/static/app.js").status_code == 401
+    assert client.get("/api/info").status_code == 401
+
