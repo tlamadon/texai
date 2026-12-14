@@ -130,17 +130,21 @@ double-click it:
 - **The first time, macOS refuses.** The application is not signed with an
   Apple Developer certificate, so it has to be allowed once: System Settings →
   Privacy & Security → **Open Anyway**. After that it opens like any other.
-- **It asks where your LaTeX documents are**, once, and then opens texai's page
-  of workspaces in your browser (this is `texai serve` on that folder).
-- **It sits in the Dock while texai runs.** A click on it brings the page
-  back; Quit stops texai.
+- **It asks where your LaTeX documents are**, once, and then shows texai's page
+  of workspaces in a window of its own (this is `texai serve` on that folder).
+- **Closing the window leaves texai running**, as the agent may be at work: the
+  Dock icon brings the window back, and Quit stops texai.
+- **What leaves texai opens in your browser:** Claude's sign-in page, a paper
+  opened in a tab. Downloads go to Downloads. **View → Open in Browser** shows
+  the same page there, which is also where dictation is, since the window's
+  WebKit has none.
 - **Updating is a button.** When a newer texai is out, **Update** appears beside
   the version on the page. One click restarts texai on the new release and the
   page comes back by itself. If the new release will not start, the one you had
   is started again.
 
-The application is small because it holds no texai: only `uv` and a launcher
-(`packaging/`), which fetch the release from PyPI on first start, so that first
+The application is small because it holds no texai: a window, `uv` and a
+launcher (`packaging/`), which fetch the release from PyPI on first start, so that first
 start needs the internet. TeX and Claude Code still have to be installed;
 `texai doctor` says what is missing, and Claude can be signed in from the page.
 
