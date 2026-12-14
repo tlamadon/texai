@@ -42,7 +42,14 @@ from .config import AppConfig
 from .paths import ensure_inside_root, to_project_relative
 from .proposals import proposals_in
 from .provenance import ProvenanceError, bib_entries, source_from_dict, source_ref
-from .records import load_records, markers_in, records_path, sentence_line
+from .records import (
+    check_of,
+    claim_fingerprint,
+    load_records,
+    markers_in,
+    records_path,
+    sentence_line,
+)
 from .snapshots import iter_source_files
 from .synctex import synctex_data_file
 from .words import project
@@ -421,12 +428,21 @@ def _map_file(
             continue
         common = {"line": marker, "end": marker, "record": record_id}
         sentence = _sentence(lines, about, relative, words, right_margin)
+        claim = claim_fingerprint(text, about) if record.get("sources") else ""
         for source in record.get("sources", []):
             try:
                 ref = source_from_dict(source)
             except ProvenanceError:
                 continue
-            item = {"kind": SOURCE, "place": "marker", "text": ref.note, "source": ref.as_dict()}
+            item = {
+                "kind": SOURCE,
+                "place": "marker",
+                "text": ref.note,
+                "source": ref.as_dict(),
+                # Whether it has been checked against the sentence, and how it stood.
+                "check": check_of(source, claim),
+                "about": about,
+            }
             items.append((about, about - 1, "marker", {**item, **common, **sentence}))
         for comment in record.get("comments", []):
             kind = comment.get("kind") or "comment"

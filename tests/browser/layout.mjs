@@ -2481,15 +2481,17 @@ if (canLocate) {
     const box = menu.getBoundingClientRect();
     const at = button.getBoundingClientRect();
     const items = [...menu.querySelectorAll('button')].map((b) => b.textContent);
-    const pick = (text) => [...menu.querySelectorAll('button')].find((b) => b.textContent === text).click();
-    pick('haiku');
+    // By what the item is, not how it is spelt: the names are the runtime's
+    // own once it has said which models there are ("Haiku", "Default (Opus 5)").
+    const pick = (like) => [...menu.querySelectorAll('button')].find((b) => like.test(b.textContent)).click();
+    pick(/^haiku$/i);
     await sleep(400);
     const chosen = label.textContent;
     const server = (await (await fetch('/api/info')).json()).agent.model;
     button.click();
     await sleep(50);
     const ticked = [...menu.querySelectorAll('[aria-pressed="true"]')].map((b) => b.textContent);
-    pick('Default');
+    pick(/^Default/);
     await sleep(400);
     return {
       visible: at.width > 0,
@@ -2502,11 +2504,15 @@ if (canLocate) {
   check('the model picker opens above the composer, on screen',
     picker.visible && picker.above && picker.onScreen, JSON.stringify(picker));
   check('it lists models and efforts, each with a default',
-    picker.items.filter((t) => t === 'Default').length === 2 && picker.items.includes('opus')
+    picker.items.filter((t) => /^Default/.test(t)).length === 2
+      && picker.items.some((t) => /^opus/i.test(t))
       && picker.items.includes('high'), JSON.stringify(picker.items));
   check('a pick reaches the server, shows on the button, and can be undone',
-    picker.chosen === 'haiku' && picker.server === 'haiku' && picker.ticked.includes('haiku')
-      && picker.back === 'Default model' && picker.closed, JSON.stringify(picker));
+    /^haiku$/i.test(picker.chosen) && picker.server === 'haiku'
+      && picker.ticked.some((t) => /^haiku$/i.test(t))
+      // Back on the default: named for what it is, once the runtime has said.
+      && !/haiku/i.test(picker.back) && picker.back.length > 0 && picker.closed,
+    JSON.stringify(picker));
 }
 
 const failed = results.filter((r) => !r.ok);

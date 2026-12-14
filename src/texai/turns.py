@@ -831,7 +831,12 @@ class TurnController:
         await self.agent.configure(model, effort)
         if self.quick is not None:
             await self.quick.configure(model, effort)
-        self.bus.publish("agent_settings", model=model, effort=effort)
+        self.bus.publish(
+            "agent_settings",
+            model=model,
+            effort=effort,
+            models=list(getattr(self.agent, "models", ())),
+        )
 
     # ------------------------------------------------- the review session
 

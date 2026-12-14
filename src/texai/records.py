@@ -26,6 +26,7 @@ The inline ``%@src`` and ``%@comment`` forms stay valid beside all this; see
 
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 import secrets
@@ -44,6 +45,9 @@ __all__ = [
     "add_marker",
     "apply_comment",
     "attached_summary",
+    "claim_fingerprint",
+    "check_of",
+    "VERDICTS",
     "delete_comment",
     "externalize",
     "load_records",
@@ -68,6 +72,60 @@ _MARKER_ONLY = re.compile(r"^\s*%#[a-z0-9]{4,16}\s*$")
 # No look-alikes: an ID is read and typed by people.
 _ALPHABET = "abcdefghijkmnpqrstuvwxyz23456789"
 _ID_LENGTH = 6
+
+
+# What a check of a source can find: the source says what the sentence says,
+# says some of it (a weaker claim, a different number, a narrower case), or
+# does not say it.
+VERDICTS = ("supported", "partial", "unsupported")
+# A comment at the end of a line: a marker, or anything else TeX does not read.
+_TAIL = re.compile(r"\s*(?<!\\)%.*$")
+_ENDS = re.compile(r"[.!?][\"'”’)}\]]*\s*$")
+
+
+def claim_fingerprint(text: str, line: int) -> str:
+    """A short hash of the sentence on ``line``, as it is written now.
+
+    Kept with a source's check, so a sentence reworded since is seen to be:
+    the check was of other words. The sentence is the lines from the last one
+    that ended a sentence to the next that does, within its paragraph, without
+    their markers and however the spaces fall. Where sentences share a line
+    this takes in a neighbour too, which errs towards "look again".
+    """
+    lines = text.split("\n")
+    if not 1 <= line <= len(lines):
+        return ""
+
+    def code(number: int) -> str:
+        return _TAIL.sub("", lines[number - 1]).strip()
+
+    def prose(number: int) -> bool:
+        return 1 <= number <= len(lines) and bool(code(number)) and not is_annotation_line(lines[number - 1])
+
+    start = end = line
+    while prose(start - 1) and not _ENDS.search(code(start - 1)):
+        start -= 1
+    while prose(end + 1) and not _ENDS.search(code(end)):
+        end += 1
+    body = " ".join(" ".join(code(number) for number in range(start, end + 1)).split())
+    return hashlib.sha1(body.encode("utf-8")).hexdigest()[:10] if body else ""
+
+
+def check_of(source: dict[str, Any], claim: str) -> dict[str, Any] | None:
+    """How a source stands, for the page: its verdict, why, when, and whether
+    it has gone stale (the sentence, or the paper's file, changed since)."""
+    check = source.get("check")
+    if not isinstance(check, dict) or check.get("verdict") not in VERDICTS:
+        return None
+    stale = bool(check.get("claim")) and check.get("claim") != claim
+    if check.get("sha") and source.get("sha") and check["sha"] != source["sha"]:
+        stale = True
+    return {
+        "verdict": check["verdict"],
+        "why": str(check.get("why") or ""),
+        "at": str(check.get("at") or ""),
+        "stale": stale,
+    }
 
 
 class RecordError(ValueError):

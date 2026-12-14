@@ -31,6 +31,7 @@ const STORAGE_KEY = 'texai:show-notes';
 const SOURCES_KEY = 'texai:show-sources';
 // Room kept for the source icon between the text and the notes beside it.
 const SOURCE_GUTTER = 12;
+const DOT_STEP = 13; // px from one dot in the margin to the next beside it
 const POPUP_WIDTH = 320; // px
 const BAR_GAP = 12; // px: must match paraguide.js, so a label clears its bar
 const EDGE = 6; // px kept clear of the page's own edge
@@ -56,6 +57,39 @@ const GLYPHS = {
   // Two pages, one behind the other: a paragraph's sources.
   sources: 'M4 1.5h5.5v7M2.5 3.5h5.5v7h-5.5zM4 6h2.5M4 8h2.5',
 };
+
+// How a source stands against the sentence it backs: checked by the agent
+// (see assess_source), and gone stale when the sentence or the paper has
+// changed since. Worst first, which is what a sentence with several shows.
+const STATUS_ORDER = ['unsupported', 'partial', 'stale', 'unchecked', 'supported'];
+const STATUS_WORDS = {
+  supported: 'Supported by its source',
+  partial: 'Only partly supported by its source',
+  unsupported: 'Not supported by its source',
+  stale: 'Checked before the sentence or the source changed',
+  unchecked: 'Not checked against its source yet',
+};
+
+/** One source's standing: 'supported', 'partial', 'unsupported', 'stale' or 'unchecked'. */
+export function sourceStatus(item) {
+  const check = item?.check;
+  if (!check) return 'unchecked';
+  return check.stale ? 'stale' : check.verdict;
+}
+
+/** The standing of a sentence with several sources: the worst of them. */
+export function worstStatus(items) {
+  const found = items.map(sourceStatus);
+  return STATUS_ORDER.find((status) => found.includes(status)) || 'unchecked';
+}
+
+/** A source's standing in words, with the reason when there is one. */
+export function describeStatus(item) {
+  const status = sourceStatus(item);
+  const why = item?.check?.why ? ` \u2014 ${item.check.why}` : '';
+  const was = status === 'stale' && item.check?.verdict ? ` (it was: ${item.check.verdict})` : '';
+  return `${STATUS_WORDS[status]}${was}${why}`;
+}
 
 const svgIcon = (type) => {
   const ns = 'http://www.w3.org/2000/svg';
@@ -727,17 +761,30 @@ export class AnnotationLayer {
 
       const count = group.items.length;
       const [only] = group.items;
-      const node = el('button', 'note-source');
+      // A dot, like a comment's, in the colour of how the source stands: one
+      // look for everything attached to a sentence, told apart by shape.
+      const status = worstStatus(group.items);
+      const node = el('button', `note-source s-${status}`);
       node.type = 'button';
       node.dataset.key = group.key;
-      node.append(svgIcon(count > 1 ? 'sources' : only.source.type));
+      node.append(el('span', 'note-source-dot'));
       if (count > 1) node.append(el('span', 'note-source-count', String(count)));
       node.title =
         count > 1
-          ? `${count} sources for this sentence \u2014 click to list`
-          : `${describeSource(only.source)}\nClick to open \u00b7 Alt-click to edit`;
-      node.style.left = `${column.left + column.width + 2 + nth * (SOURCE_GUTTER + 2)}px`;
+          ? `${count} sources for this sentence: ${STATUS_WORDS[status].toLowerCase()} \u2014 click to list`
+          : `${describeSource(only.source)}\n${describeStatus(only)}\nClick to open \u00b7 Alt-click to edit`;
+      // Where the notes are: in the gutter beside the text when the margin has
+      // room for their slips, and in the column of dots at the page's edge,
+      // just inside the comments' own, when it has not.
+      const beside = column.left + column.width + 2;
+      const room = entry.el.clientWidth - (beside + EDGE * 2 + SOURCE_GUTTER) - EDGE;
+      if (room < MIN_NOTE_WIDTH) {
+        node.style.right = `${EDGE / 2 + DOT_STEP * (1 + nth)}px`;
+      } else {
+        node.style.left = `${beside + nth * (SOURCE_GUTTER + 2)}px`;
+      }
       node.style.top = `${top + 1}px`;
+      for (const line of lines) line.node.classList.add(`s-${status}`);
       node.classList.toggle('open', this.popup?.key === group.key);
       // Pointing at the mark shows which words it is about.
       const nodes = lines.map((line) => line.node);
@@ -913,6 +960,7 @@ export class AnnotationLayer {
     body.append(el('div', 'source-entry-meta', meta.join(' \u00b7 ')));
     if (source.quote) body.append(el('div', 'source-entry-quote', `\u201c${source.quote}\u201d`));
     if (source.note) body.append(el('div', 'source-entry-note', source.note));
+    body.append(el('div', `source-entry-status s-${sourceStatus(item)}`, describeStatus(item)));
     row.append(body);
 
     row.addEventListener('click', (event) => {

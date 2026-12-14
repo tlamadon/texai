@@ -246,6 +246,7 @@ def _thread_config(tools_url: str | None, effort: str | None = None) -> dict[str
                     "read_paper": {"approval_mode": "approve"},
                     "annotations": {"approval_mode": "approve"},
                     "add_source": {"approval_mode": "approve"},
+                    "assess_source": {"approval_mode": "approve"},
                     "comment": {"approval_mode": "approve"},
                 },
             }

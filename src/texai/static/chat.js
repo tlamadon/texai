@@ -493,7 +493,14 @@ export class ChatPanel {
       case 'agent_settings':
         // Chosen here or in another window: the button says what is in use.
         this.agent = { ...this.agent, model: event.model, effort: event.effort };
-        this.settings.set({ model: event.model, effort: event.effort });
+        // With the list of models when the runtime has just said what it offers.
+        this.settings.set(event);
+        break;
+      case 'permission_requested':
+        this._askPermission(event);
+        break;
+      case 'permission_settled':
+        this._permissionSettled(event.requestId);
         break;
       case 'agent_ready':
         this.agent = { ...this.agent, available: true, reason: null };
@@ -688,6 +695,66 @@ export class ChatPanel {
     }
     // tool_result / thinking / system / result stay in the transcript view only.
     this._scroll();
+  }
+
+  /**
+   * The agent asks leave to look at the web: what it would search for, the
+   * page it would read, the paper it would fetch. Asked in the turn's own
+   * card, where the answer belongs; the turn waits for it.
+   */
+  _askPermission(event) {
+    this._asks ??= new Map();
+    if (this._asks.has(event.requestId)) return;
+    const who = this.agent.name || 'The agent';
+    const box = el('div', 'permission-ask');
+    const said = el('div', 'permission-what');
+    if (event.action === 'search') {
+      said.append(`${who} wants to search the web for: `, el('b', '', `\u201c${event.query}\u201d`));
+    } else if (event.action === 'download') {
+      said.append(`${who} wants to download a paper from `, el('b', '', event.host || 'the web'));
+      if (event.into) said.append(' into ', el('code', '', event.into));
+    } else {
+      said.append(`${who} wants to read a page on `, el('b', '', event.host || 'the web'));
+    }
+    box.append(said);
+    if (event.url) box.append(el('div', 'permission-url', event.url));
+    const row = el('div', 'permission-actions');
+    const once = event.action === 'download' ? 'Allow' : 'Allow for this reply';
+    const answers = [
+      ['allow', once, 'primary', 'Let it, this time'],
+      ['always', 'Always allow', 'ghost', 'Let it look at the web for this project without asking again'],
+      ['deny', 'Don\u2019t allow', 'ghost', 'It is told no, and carries on without'],
+    ];
+    for (const [answer, label, kind, hint] of answers) {
+      const button = el('button', kind, label);
+      button.type = 'button';
+      button.title = hint;
+      button.addEventListener('click', async () => {
+        for (const other of row.children) other.disabled = true;
+        try {
+          await postJSON(`api/permissions/${encodeURIComponent(event.requestId)}`, { answer });
+        } catch (err) {
+          // Answered elsewhere, or the turn was stopped: nothing is waiting.
+          if (err.status !== 410) showToast(err.message || String(err), { type: 'error' });
+        }
+        this._permissionSettled(event.requestId);
+      });
+      row.append(button);
+    }
+    box.append(row);
+    const card = this.cards.get(event.turnId);
+    (card ? card.body : this.els.messages).append(box);
+    this._asks.set(event.requestId, box);
+    this._scroll();
+    // Wherever the reader is looking, the question has to reach them.
+    this.onAttention?.();
+  }
+
+  _permissionSettled(requestId) {
+    const box = this._asks?.get(requestId);
+    if (!box) return;
+    box.remove();
+    this._asks.delete(requestId);
   }
 
   _activity(card, verb, target, tone = '') {

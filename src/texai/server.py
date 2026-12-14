@@ -23,7 +23,7 @@ from fastapi.responses import (
 from fastapi.staticfiles import StaticFiles
 
 from . import __version__
-from .agent import AgentSession, AgentUnavailable
+from .agent import AgentSession, AgentUnavailable, default_model
 from .access import MANIFEST_PATH, PUBLIC_PATHS, Access
 from .account import InvalidCode, SignInFailed, described, remember_made_here, the_account
 from .agent_tools import TOOLS_MOUNT, build_tools_server
@@ -70,7 +70,9 @@ from .models import (
     KeepRequest,
     PickRequest,
     ProposalRequest,
+    PermissionAnswer,
     RetryRequest,
+    WebMode,
     SignInCode,
     ProvenanceRequest,
     SelectRequest,
@@ -110,6 +112,7 @@ from .synctex import (
 )
 from .quick import QuickSession
 from .update import Restart, UpdateCheck, UpdateRefused, apply_update
+from .web import WebAccess
 from .turns import OfferError, TurnBusy, TurnController
 from .words import locate as locate_word_detail
 
@@ -221,6 +224,11 @@ def create_app(
     bus = agent.bus if agent is not None else EventBus()
     agent_session = agent if agent is not None else AgentSession(config, bus)
     controller = TurnController(config, bus, agent_session, quick=quick)
+    # Looking at the web, when the author allows it: the Claude session is
+    # given someone to ask. Codex keeps to the project.
+    web = WebAccess(config, bus)
+    if isinstance(agent_session, AgentSession):
+        agent_session.web = web
     # Which agent is behind the panel; injected test doubles count as Claude.
     agent_kind = getattr(agent_session, "kind", "claude")
     # Codex runs out of process, so texai's own tools reach it over MCP, on
@@ -266,9 +274,13 @@ def create_app(
                 # A mounted app's own lifespan never runs; its sessions need this.
                 await stack.enter_async_context(tools_server.session_manager.run())
             watcher = asyncio.create_task(stay_fresh()) if keep_fresh else None
+            # Only for a server someone is using: tests start no runtime.
+            learner = asyncio.create_task(learn_models()) if keep_fresh else None
             yield
             if watcher is not None:
                 watcher.cancel()
+            if learner is not None:
+                learner.cancel()
             await controller.shutdown()
             await agent_session.stop()
             if quick is not None:
@@ -363,7 +375,25 @@ def create_app(
             "effort": getattr(agent_session, "effort", None),
             "models": list(getattr(agent_session, "models", ())),
             "efforts": list(getattr(agent_session, "efforts", ())),
+            # Each model with its name and a line on it, and what "default"
+            # is today, once the runtime has said (see AgentSession.load_catalog).
+            # Whether the agent may look at the web here: ask, always or never;
+            # None for an agent that cannot.
+            "web": web.mode() if getattr(agent_session, "web", None) is web else None,
+            "catalog": list(getattr(agent_session, "catalog", [])),
+            "defaultModel": default_model() if agent_kind == "claude" else "",
         }
+
+    async def learn_models() -> None:
+        """Ask the runtime which models there are, and tell the open pages."""
+        load = getattr(agent_session, "load_catalog", None)
+        if load is None or not agent_session.status()[0]:
+            return
+        try:
+            if await load():
+                bus.publish("agent_settings", **agent_settings())
+        except Exception:  # noqa: BLE001 - the menu keeps its short list
+            pass
 
     @app.get("/api/info")
     async def info() -> dict[str, Any]:
@@ -670,8 +700,26 @@ def create_app(
         remember_made_here(False)
         return described(one, status)
 
+    @app.post("/api/web")
+    async def set_web(payload: WebMode) -> dict[str, Any]:
+        """Whether the agent may search the web, read pages and download papers."""
+        web.set_mode(payload.mode)
+        bus.publish("agent_settings", **agent_settings())
+        return {"ok": True, **agent_settings()}
+
+    @app.post("/api/permissions/{request_id}")
+    async def answer_permission(request_id: str, payload: PermissionAnswer) -> dict[str, Any]:
+        """The author's answer to what the agent asked leave for."""
+        if not web.answer(request_id, payload.answer):
+            raise _error(410, "not_waiting", "That question is no longer waiting for an answer.")
+        return {"ok": True}
+
     @app.post("/api/interrupt")
     async def interrupt() -> dict[str, Any]:
+        # A turn waiting for a yes is not waiting once it is stopped.
+        waiting = getattr(agent_session, "turn_id", None)
+        if waiting:
+            web.stop(waiting)
         try:
             await agent_session.interrupt()
             if quick is not None:

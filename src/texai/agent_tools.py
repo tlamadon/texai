@@ -25,9 +25,11 @@ from .papers import READ_PAPER_DESCRIPTION, read_paper
 from .record_tools import (
     ADD_SOURCE_DESCRIPTION,
     ANNOTATIONS_DESCRIPTION,
+    ASSESS_SOURCE_DESCRIPTION,
     COMMENT_DESCRIPTION,
     add_source,
     annotations_for,
+    assess_source,
     comment,
 )
 
@@ -111,6 +113,10 @@ def build_tools_server(config: AppConfig, bus: EventBus, access: Access | None =
         file: str, line: int, target: str, page: int | None = None, quote: str = "", note: str = ""
     ) -> str:
         return await asyncio.to_thread(add_source, config, file, line, target, page, quote, note)
+
+    @server.tool(name="assess_source", description=ASSESS_SOURCE_DESCRIPTION)
+    async def assess(file: str, line: int, verdict: str, why: str = "", target: str = "") -> str:
+        return await asyncio.to_thread(assess_source, config, file, line, verdict, why, target)
 
     @server.tool(name="comment", description=COMMENT_DESCRIPTION)
     async def note(file: str, text: str, line: int = 0, reply_to: str = "") -> str:

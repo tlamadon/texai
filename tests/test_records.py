@@ -169,3 +169,94 @@ def test_converting_from_the_page(config):
     assert (done["moved"], done["files"], done["build"]["ok"]) == (1, ["paper/main.tex"], True)
     assert "%@comment" not in path.read_text() and "%#" in path.read_text()
     assert client.post("/api/annotations/externalize", json={}).json()["moved"] == 0
+
+
+# ------------------------------------------- whether a source backs its sentence
+
+
+def test_a_source_is_assessed_and_goes_stale_when_the_sentence_changes(config):
+    from texai.record_tools import assess_source
+    from texai.records import check_of, claim_fingerprint
+
+    add_source(config, "paper/main.tex", 2, "@smith2019", quote="remarkably stable at one third")
+    tex = config.root / "paper" / "main.tex"
+
+    # Not checked yet, and the agent is told so.
+    assert "[not checked]" in annotations_for(config, "paper/main.tex", 2)
+
+    said = assess_source(
+        config, "paper/main.tex", 2, "partial", "The paper speaks of the capital share, not an effect."
+    )
+    assert said.startswith("Recorded: @smith2019 is partial for paper/main.tex:2")
+    (record,) = load_records(config).values()
+    check = record["sources"][0]["check"]
+    assert check["verdict"] == "partial" and check["claim"] and check["sha"]
+    assert "[partial]" in annotations_for(config, "paper/main.tex", 2)
+    # The verdict is texai's to show, not part of what the agent rewrites.
+    assert '"check"' not in annotations_for(config, "paper/main.tex", 2)
+
+    claim = claim_fingerprint(tex.read_text(), 2)
+    assert check_of(record["sources"][0], claim) == {
+        "verdict": "partial",
+        "why": "The paper speaks of the capital share, not an effect.",
+        "at": check["at"],
+        "stale": False,
+    }
+
+    # The sentence is reworded: what was checked is no longer what it says.
+    tex.write_text(tex.read_text().replace("a large effect", "a modest effect"))
+    stale = check_of(record["sources"][0], claim_fingerprint(tex.read_text(), 2))
+    assert stale["stale"] is True and stale["verdict"] == "partial"
+    assert "stale" in annotations_for(config, "paper/main.tex", 2)
+
+    # Checked again, it stands on the new words.
+    assess_source(config, "paper/main.tex", 2, "supported", "Now it says what the paper says.")
+    (record,) = load_records(config).values()
+    fresh = check_of(record["sources"][0], claim_fingerprint(tex.read_text(), 2))
+    assert (fresh["verdict"], fresh["stale"]) == ("supported", False)
+
+
+def test_the_fingerprint_ignores_markers_and_spacing_but_not_words():
+    from texai.records import claim_fingerprint
+
+    plain = "\\begin{document}\nWe find a large effect.\nIt is robust.\n"
+    marked = "\\begin{document}\nWe find  a large effect. %#k3f9qa\nIt is robust.\n"
+    reworded = "\\begin{document}\nWe find a small effect.\nIt is robust.\n"
+    other = "\\begin{document}\nWe find a large effect.\nIt is fragile.\n"
+    assert claim_fingerprint(plain, 2) == claim_fingerprint(marked, 2)
+    assert claim_fingerprint(plain, 2) != claim_fingerprint(reworded, 2)
+    # A neighbouring sentence on a line of its own is none of this one's business.
+    assert claim_fingerprint(plain, 2) == claim_fingerprint(other, 2)
+
+
+def test_an_assessment_says_what_it_cannot_record(config):
+    from texai.record_tools import assess_source
+
+    assert "one of: supported, partial, unsupported" in assess_source(
+        config, "paper/main.tex", 2, "fine", "x"
+    )
+    assert "has no source kept in annotations.jsonl" in assess_source(
+        config, "paper/main.tex", 2, "supported", "x"
+    )
+    add_source(config, "paper/main.tex", 2, "@smith2019", quote="remarkably stable at one third")
+    add_source(config, "paper/main.tex", 2, "#tab:main")
+    assert "say which with `target`" in assess_source(config, "paper/main.tex", 2, "supported", "x")
+    assert "has no source @nobody" in assess_source(
+        config, "paper/main.tex", 2, "supported", "x", target="@nobody"
+    )
+    assert assess_source(
+        config, "paper/main.tex", 2, "unsupported", "The table is about something else.", target="#tab:main"
+    ).startswith("Recorded: #tab:main is unsupported")
+
+
+def test_the_page_is_told_how_each_source_stands(config):
+    from texai.record_tools import assess_source
+
+    add_source(config, "paper/main.tex", 2, "#tab:main")
+    assess_source(config, "paper/main.tex", 2, "unsupported", "The table is about something else.")
+    tex = config.root / "paper" / "main.tex"
+    index = {("paper/main.tex", n): {1: [100.0 + 12 * n, 100.0 + 12 * n]} for n in (1, 2, 3, 4)}
+    _, notes = _map_file(tex, "paper/main.tex", index, 72.0, 540.0, None, load_records(config))
+    (source,) = [note for note in notes if note.get("kind") == "src"]
+    assert source["check"]["verdict"] == "unsupported" and source["check"]["stale"] is False
+    assert source["about"] == 2

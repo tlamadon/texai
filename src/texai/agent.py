@@ -20,7 +20,7 @@ from __future__ import annotations
 import asyncio
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 from . import transcript
 from .config import AppConfig
@@ -32,12 +32,15 @@ from .papers import READ_PAPER_DESCRIPTION, READ_PAPER_SCHEMA, read_paper
 from .record_tools import (
     ADD_SOURCE_DESCRIPTION,
     ANNOTATIONS_DESCRIPTION,
+    ASSESS_SOURCE_DESCRIPTION,
     COMMENT_DESCRIPTION,
     add_source,
     annotations_for,
+    assess_source,
     comment,
 )
 from .prompt import SYSTEM_PROMPT_APPEND
+from .web import DOWNLOAD_PAPER_DESCRIPTION, READ_WEB_PAGE_DESCRIPTION, search_gate
 
 __all__ = [
     "AGENT_KINDS",
@@ -85,9 +88,51 @@ ALLOWED_TOOLS = [
     # Records in annotations.jsonl: read them, add a source, comment.
     "mcp__texai__annotations",
     "mcp__texai__add_source",
+    "mcp__texai__assess_source",
     "mcp__texai__comment",
 ]
+# The runtime's own fetch would go anywhere this machine can reach, so it stays
+# out; pages are read by texai's own tool, which goes only to the public
+# internet. Its search is let in for a session that has someone to ask (see
+# texai.web), and every search is put to them first.
 DISALLOWED_TOOLS = ["Bash", "WebFetch", "WebSearch", "Task", "KillShell", "BashOutput"]
+WEB_SEARCH = "WebSearch"
+WEB_TOOLS = ["mcp__texai__read_web_page", "mcp__texai__download_paper"]
+# A search may wait for the user's yes; the hook that asks must outlast the wait.
+HOOK_SECONDS = 900.0
+
+# The models the Claude runtime says this account can use, as it lists them
+# for its own picker: [{"value", "name", "description"}], "default" first.
+# Empty until it has been asked; one answer serves every session.
+_CATALOG: list[dict[str, str]] = []
+_catalog_lock = asyncio.Lock()
+
+
+def _remember_catalog(info: Any) -> None:
+    """Keep the runtime's list of models from what it said when it started."""
+    listed = info.get("models") if isinstance(info, dict) else None
+    if not isinstance(listed, list):
+        return
+    found = [
+        {
+            "value": str(entry["value"]),
+            "name": str(entry.get("displayName") or entry["value"]),
+            "description": str(entry.get("description") or ""),
+        }
+        for entry in listed
+        if isinstance(entry, dict) and entry.get("value")
+    ]
+    if found:
+        _CATALOG[:] = found
+
+
+def default_model() -> str:
+    """What the runtime's default model is today, in its own words ("Opus 5
+    with 1M context"), or "" before it has said."""
+    for entry in _CATALOG:
+        if entry["value"] == "default":
+            return entry["description"].split("·")[0].strip()
+    return ""
 
 INSTALL_HINT = (
     "The Claude Agent SDK is missing. It ships with texai, so the environment "
@@ -243,7 +288,12 @@ async def navigate_to(config: AppConfig, bus: EventBus, file: Any, line: Any, wh
     return f"Showing {found['file']}:{found['line']} — the view moved to page {found['page']}."
 
 
-def build_navigation_server(config: AppConfig, bus: EventBus) -> Any:
+def build_navigation_server(
+    config: AppConfig,
+    bus: EventBus,
+    web: Callable[[], Any] | None = None,
+    turn: Callable[[], str | None] | None = None,
+) -> Any:
     """An in-process MCP server giving the agent texai's own actions: move the
     view, offer versions of a passage for the user to pick from, and read a
     paper's PDF as text.
@@ -340,6 +390,33 @@ def build_navigation_server(config: AppConfig, bus: EventBus) -> Any:
         return {"content": [{"type": "text", "text": text}]}
 
     @tool(
+        "assess_source",
+        ASSESS_SOURCE_DESCRIPTION,
+        {
+            "type": "object",
+            "properties": {
+                "file": {"type": "string"},
+                "line": {"type": "integer"},
+                "verdict": {"type": "string", "enum": ["supported", "partial", "unsupported"]},
+                "why": {"type": "string"},
+                "target": {"type": "string"},
+            },
+            "required": ["file", "line", "verdict", "why"],
+        },
+    )
+    async def assess(args: dict[str, Any]) -> dict[str, Any]:
+        text = await asyncio.to_thread(
+            assess_source,
+            config,
+            args.get("file", ""),
+            args.get("line", 0),
+            args.get("verdict", ""),
+            args.get("why", "") or "",
+            args.get("target", "") or "",
+        )
+        return {"content": [{"type": "text", "text": text}]}
+
+    @tool(
         "comment",
         COMMENT_DESCRIPTION,
         {
@@ -364,11 +441,47 @@ def build_navigation_server(config: AppConfig, bus: EventBus) -> Any:
         )
         return {"content": [{"type": "text", "text": text}]}
 
-    return create_sdk_mcp_server(
-        name="texai",
-        version="1.0.0",
-        tools=[show_in_pdf, offer, paper, attached, source, note],
-    )
+    tools = [show_in_pdf, offer, paper, attached, source, assess, note]
+
+    if web is not None:
+        current = turn or (lambda: None)
+
+        @tool(
+            "read_web_page",
+            READ_WEB_PAGE_DESCRIPTION,
+            {"type": "object", "properties": {"url": {"type": "string"}}, "required": ["url"]},
+        )
+        async def page(args: dict[str, Any]) -> dict[str, Any]:
+            access = web()
+            if access is None:
+                text = "The web cannot be read here."
+            else:
+                # It may wait for the user's answer: off the event loop.
+                text = await asyncio.to_thread(access.read, current(), args.get("url", ""))
+            return {"content": [{"type": "text", "text": text}]}
+
+        @tool(
+            "download_paper",
+            DOWNLOAD_PAPER_DESCRIPTION,
+            {
+                "type": "object",
+                "properties": {"url": {"type": "string"}, "key": {"type": "string"}},
+                "required": ["url", "key"],
+            },
+        )
+        async def fetch_paper(args: dict[str, Any]) -> dict[str, Any]:
+            access = web()
+            if access is None:
+                text = "Papers cannot be downloaded here."
+            else:
+                text = await asyncio.to_thread(
+                    access.download, current(), args.get("url", ""), args.get("key", "")
+                )
+            return {"content": [{"type": "text", "text": text}]}
+
+        tools += [page, fetch_paper]
+
+    return create_sdk_mcp_server(name="texai", version="1.0.0", tools=tools)
 
 
 def _block_kind(content: list[Any], thinking: type, tool_use: type) -> str:
@@ -447,6 +560,10 @@ class AgentSession:
         self.bus = bus
         self.model = model
         self.effort = effort
+        # Looking at the web, when the server gives the session someone to ask
+        # (see texai.web); and the turn in hand, which is who is asking.
+        self.web: Any = None
+        self.turn_id: str | None = None
         self._client: Any = None
         self._lock = asyncio.Lock()
         self._started = False
@@ -456,9 +573,44 @@ class AgentSession:
 
     # What the panel offers to choose from. The models are Claude Code's own
     # aliases, which follow the current release of each; any other id it
-    # accepts can be typed in.
-    models: tuple[str, ...] = ("opus", "sonnet", "haiku")
+    # accepts can be typed in. Once the runtime has been asked (see
+    # load_catalog) the list is its own: what this account can use, Fable
+    # included where it can, and what "default" stands for today.
     efforts: tuple[str, ...] = EFFORT_LEVELS
+
+    @property
+    def models(self) -> tuple[str, ...]:
+        listed = tuple(entry["value"] for entry in _CATALOG if entry["value"] != "default")
+        return listed or ("opus", "sonnet", "haiku")
+
+    @property
+    def catalog(self) -> list[dict[str, str]]:
+        """The models the runtime offers: value, name, and a line on each."""
+        return [dict(entry) for entry in _CATALOG]
+
+    async def load_catalog(self) -> bool:
+        """Ask the runtime which models there are, once for the process. No
+        model is called: a session is opened, read, and closed. True when the
+        list is known afterwards."""
+        if _CATALOG:
+            return True
+        async with _catalog_lock:
+            if _CATALOG:
+                return True
+            from claude_agent_sdk import ClaudeAgentOptions, ClaudeSDKClient
+
+            client = ClaudeSDKClient(options=ClaudeAgentOptions(tools=[], setting_sources=[]))
+            try:
+                await client.connect()
+                _remember_catalog(await client.get_server_info())
+            except Exception:  # noqa: BLE001 - the static list will do
+                return False
+            finally:
+                try:
+                    await client.disconnect()
+                except Exception:  # noqa: BLE001 - it is being let go either way
+                    pass
+        return bool(_CATALOG)
 
     @property
     def running(self) -> bool:
@@ -563,24 +715,53 @@ class AgentSession:
             raise AgentUnavailable(f"Could not start the agent session: {exc}") from exc
 
         self._started = True
+        try:
+            _remember_catalog(await self._client.get_server_info())
+        except Exception:  # noqa: BLE001 - only what the menu lists
+            pass
         if self.primary:
             self.bus.publish("agent_ready", model=self.model)
 
     def _options(self) -> Any:
-        from claude_agent_sdk import ClaudeAgentOptions
+        from claude_agent_sdk import ClaudeAgentOptions, HookMatcher
 
+        # With someone to ask, the session can look at the web: the runtime's
+        # search, behind a hook that asks before each one, and texai's own
+        # tools for reading a page and fetching a paper.
+        web = self.web is not None
+        extra: dict[str, Any] = {}
+        if web:
+            extra["hooks"] = {
+                "PreToolUse": [
+                    HookMatcher(
+                        matcher=WEB_SEARCH,
+                        hooks=[search_gate(lambda: self.web, lambda: self.turn_id)],
+                        timeout=HOOK_SECONDS,
+                    )
+                ]
+            }
         return ClaudeAgentOptions(
             cwd=str(self.config.root),
-            mcp_servers={"texai": build_navigation_server(self.config, self.bus)},
+            mcp_servers={
+                "texai": build_navigation_server(
+                    self.config,
+                    self.bus,
+                    web=(lambda: self.web) if web else None,
+                    turn=lambda: self.turn_id,
+                )
+            },
             strict_mcp_config=True,
-            tools=list(BUILTIN_TOOLS),
+            tools=[*BUILTIN_TOOLS, *([WEB_SEARCH] if web else [])],
+            **extra,
             # The raw API stream, so each model request can be timed from the
             # inside (see texai.timing); the transcript still comes from the
             # finished messages.
             include_partial_messages=True,
             permission_mode="acceptEdits",
-            allowed_tools=list(ALLOWED_TOOLS),
-            disallowed_tools=list(DISALLOWED_TOOLS),
+            allowed_tools=[*ALLOWED_TOOLS, *([WEB_SEARCH, *WEB_TOOLS] if web else [])],
+            disallowed_tools=[
+                name for name in DISALLOWED_TOOLS if not (web and name == WEB_SEARCH)
+            ],
             # Pick up the project's CLAUDE.md, skills and settings, like the CLI.
             setting_sources=["user", "project"],
             system_prompt={
@@ -597,6 +778,7 @@ class AgentSession:
         """Send one turn and stream everything it produces onto the bus."""
         if not self._started or self._client is None:
             raise AgentUnavailable("agent session is not running")
+        self.turn_id = turn_id  # who is asking, when the web has to be asked for
 
         from claude_agent_sdk import (
             AssistantMessage,

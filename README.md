@@ -26,8 +26,8 @@ back marked on the page for you to accept or reject.
   each turn it recompiles, hands any LaTeX errors back to the agent to fix, and
   reverts the whole turn if the document cannot be made to compile. You are
   never left with a broken paper.
-- **It only touches your LaTeX.** The agent gets file tools and nothing else —
-  no shell, no network. And `claude --resume` drops the same session into a real
+- **It only touches your LaTeX.** The agent gets file tools and no shell, and
+  looks at the web only with your leave (asked each time by default). And `claude --resume` drops the same session into a real
   terminal when you want the full CLI.
 - **Take over by hand whenever you like.** Double-click a word on the page to
   edit its paragraph right there, LaTeX and all. Alt-click opens the LaTeX at
@@ -190,6 +190,30 @@ the other. The `claude` program keeps and renews the sign-in itself; texai
 never sees or stores the credential. A sign-in made this way is used in place
 of an `ANTHROPIC_API_KEY` or token the server was started with, until **Sign
 out** (offered only for a sign-in made from the page) gives that back.
+
+### Letting the agent look at the web
+
+Finding what backs a claim usually means looking for a paper. With your leave
+Claude can **search the web**, **read a page** it finds, and **download a
+paper's PDF** into `papers/` under its bib key, ready for `read_paper` and
+`add_source`. The setting is at the bottom of the model menu under the chat
+box, per project:
+
+- **Ask me first** (the default). The request appears in the chat, saying
+  what would leave the machine: the words searched for, the page's address,
+  the file a download would write. *Allow for this reply* covers the rest of
+  that reply's searches and pages; each download asks for itself; *Always
+  allow* switches the project to the next setting.
+- **Always allow**: none of them asks.
+- **Never**: the agent is told it may not, and says so.
+
+The search is the Claude runtime's own, so the query goes to Anthropic's
+search and nothing is fetched from your machine. Pages and papers are fetched
+by texai, narrowly: `http`/`https` only, only hosts on the public internet
+(never this machine, your local network or your tailnet), checked on the
+connection actually made and at each redirect. A page is handed to the agent
+as text marked as material to read, not instructions. Codex keeps to the
+project.
 
 ### Using Codex instead
 
@@ -1092,7 +1116,30 @@ After the target, in any order:
 *A sentence with a `%@src`, clicked: the Peek tab opens on what backs it, here the table it cites.*
 
 Each sourced sentence gets a faint dotted underline from its first word to its
-last, and a small mark in the right margin, level with the line it ends on.
+last, and a square dot in the right margin, level with the line it ends on. It
+is the same kind of mark a comment leaves (a round dot) and a proposal: one
+look for everything attached to a sentence, told apart by shape.
+
+**The dot's colour says how the source stands** against the sentence:
+
+| Dot | Meaning |
+| --- | --- |
+| green | supported: the source says what the sentence says |
+| orange | partly: it says less, another number, a narrower case |
+| red | not supported: it does not say it |
+| grey | not checked yet |
+| hollow, dashed | stale: the sentence, or the paper's file, changed since the check |
+
+The verdict is the agent's, recorded with a one-line reason by its
+`assess_source` tool after reading both the sentence and the source; texai
+works out *stale* itself, from a fingerprint of the sentence kept with the
+check. A sentence with several sources shows the worst of them. In the Peek
+tab the verdict and its reason sit under the source, with **Check** (or
+**Check again**) and, when the source falls short, **Suggest a fix**, which
+asks for wordings the source does support, to pick from like any other
+versions. The toolbar's ✦ has **Check sources** for the whole document.
+Verdicts are kept for sources in `annotations.jsonl`; an inline `%@src` shows
+as not checked until it is moved there.
 
 - **How the underline is placed:** SyncTeX only roughly says which words a
   source line produced, so the build gives the rough place, and the page finds
@@ -1712,6 +1759,9 @@ turns, so they cost nothing to run.
 src/texai/
   cli.py          argparse, the first build, and uvicorn
   access.py       the address listened on, the names answered to, the access token
+  web.py          the agent looking at the web: the setting, and asking first
+  fetch.py        the narrow fetch behind it: public hosts only, a paper only as a PDF
+  webpage.py      a page of the web as text
   account.py      Claude's own sign-in: where it stands, and making a new one from the page
   workspaces.py   `texai serve`: the list of workspaces, and what may be made one
   hub.py          `texai serve`: one application per workspace, behind one door

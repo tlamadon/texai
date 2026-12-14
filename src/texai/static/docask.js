@@ -22,6 +22,10 @@ const ACTIONS = [
     text: 'Check the whole document for inconsistencies: notation, terminology, numbers quoted in the text against the tables and figures, and references or citations that point nowhere. Report what you find with file and line; do not edit.',
   },
   {
+    label: 'Check sources',
+    text: 'Check every sourced sentence against its source: for each sentence that has one (see the annotations tool), read what the source actually says and record with assess_source whether it supports the sentence, partly supports it, or does not, with a short reason. Do not edit the text. End with a list of the sentences that are not fully supported.',
+  },
+  {
     label: 'Tighten the prose',
     text: 'Tighten the prose throughout the document: cut repetition and filler, keep every claim, result and citation. Go section by section.',
   },

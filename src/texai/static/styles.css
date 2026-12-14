@@ -499,55 +499,74 @@ button.update-pill:hover:not(:disabled) { background: rgba(63, 185, 80, 0.15); }
   background: #e0b000;
 }
 
-/* A paragraph's %@src sources: one small grey glyph just right of the text,
-   level with the first sentence they back, a count beside it when there are
-   several. Quiet until pointed at, so a well-sourced page does not read as
-   cluttered. */
+/* A sentence's sources: a mark in the margin, shaped as a comment's dot is but
+   square, so the two are told apart at a glance, and coloured by how the
+   source stands against the sentence: green when it backs it, orange when
+   only in part, red when it does not, grey before it has been checked, and
+   hollow once the sentence or the paper has changed since the check. A count
+   beside it when there are several; the colour is then the worst of them. */
+.note-layer {
+  --s-supported: #2da44e;
+  --s-partial: #f08c00;
+  --s-unsupported: #cf222e;
+  --s-unchecked: #8b929c;
+  --s-stale: #6e7781;
+}
 .note-layer .note-source,
 .note-layer .note-source:hover:not(:disabled) {
   display: flex;
-  align-items: flex-start;
+  align-items: center;
+  gap: 1px;
   height: 11px;
-  border-radius: 2px;
-  color: #8b929c;
-  opacity: 0.7;
+  padding: 0 1px;
+  border-radius: 3px;
+  color: #57606a;
+  --dot: var(--s-unchecked);
 }
 .note-layer .note-source:hover:not(:disabled),
-.note-layer .note-source.open {
-  opacity: 1;
-  color: #1f6feb;
-  background: rgba(31, 111, 235, 0.1);
-}
-.note-source svg {
+.note-layer .note-source.open { background: rgba(31, 111, 235, 0.12); }
+.note-source .note-source-dot {
   display: block;
   flex: 0 0 auto;
-  width: 11px;
-  height: 11px;
-  fill: none;
-  stroke: currentColor;
-  stroke-width: 1.2;
-  stroke-linecap: round;
-  stroke-linejoin: round;
+  box-sizing: border-box;
+  width: 9px;
+  height: 9px;
+  border-radius: 2px;
+  background: var(--dot);
+}
+.note-source.s-supported { --dot: var(--s-supported); }
+.note-source.s-partial { --dot: var(--s-partial); }
+.note-source.s-unsupported { --dot: var(--s-unsupported); }
+.note-source.s-unchecked { --dot: var(--s-unchecked); opacity: 0.75; }
+.note-source.s-stale .note-source-dot {
+  background: transparent;
+  border: 1.5px dashed var(--s-stale);
 }
 .note-source .note-source-count {
   font-size: 7.5px;
   font-weight: 700;
   line-height: 1;
-  margin-left: 0.5px;
 }
 
 /* A sourced sentence: a faint dotted underline, from its first word to its
-   last; solid, with a light wash over the words, while its mark is pointed at
-   or its list is open. Never in the way of a click or a selection. */
+   last, in the colour of how its source stands; solid, with a light wash over
+   the words, while its mark is pointed at or its list is open. Never in the
+   way of a click or a selection. */
 .note-layer .source-underline {
   position: absolute;
   pointer-events: none;
-  border-bottom: 1px dotted rgba(31, 111, 235, 0.45);
+  --line: 31, 111, 235;
+  border-bottom: 1px dotted rgba(var(--line), 0.45);
   border-radius: 1px;
 }
+.note-layer .source-underline.s-supported { --line: 45, 164, 78; }
+.note-layer .source-underline.s-partial { --line: 240, 140, 0; border-bottom-color: rgba(var(--line), 0.75); }
+.note-layer .source-underline.s-unsupported { --line: 207, 34, 46; border-bottom-color: rgba(var(--line), 0.8); }
+.note-layer .source-underline.s-unchecked,
+.note-layer .source-underline.s-stale { --line: 110, 119, 129; }
 .note-layer .source-underline.hot {
-  border-bottom: 1.5px solid rgba(31, 111, 235, 0.9);
-  background: rgba(31, 111, 235, 0.08);
+  border-bottom: 1.5px solid rgba(var(--line), 0.9);
+  background: rgba(var(--line), 0.08);
 }
 
 /* The list a sentence's mark opens, when it has several sources: what each
@@ -867,6 +886,27 @@ kbd {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+/* The agent asking leave to look at the web: in the turn's card, where the
+   answer belongs. */
+.permission-ask {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 6px 0;
+  padding: 8px 10px;
+  border: 1px solid var(--warn);
+  border-radius: 6px;
+  background: rgba(210, 153, 34, 0.08);
+}
+.permission-what { overflow-wrap: anywhere; }
+.permission-url {
+  color: var(--muted);
+  font: 11px ui-monospace, SFMono-Regular, Menlo, monospace;
+  overflow-wrap: anywhere;
+}
+.permission-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.permission-actions button { font-size: 12px; padding: 3px 10px; }
+
 /* The same step several times running: counted, not repeated. */
 .activity .times { flex: none; margin-left: auto; color: var(--fg); opacity: 0.8; }
 .activity.ok .verb { color: var(--ok); }
@@ -2618,6 +2658,27 @@ button.icon.on { color: var(--accent); border-color: var(--accent); }
   font-style: italic;
 }
 .peek-note { color: var(--muted); font-size: 12px; }
+/* How the source stands against its sentence, and what to do about it. */
+.peek-standing { display: flex; align-items: baseline; gap: 6px; margin-top: 6px; font-size: 12.5px; }
+.peek-standing-dot {
+  flex: none;
+  width: 9px;
+  height: 9px;
+  border-radius: 2px;
+  background: #8b929c;
+  transform: translateY(1px);
+}
+.peek-standing.s-supported .peek-standing-dot { background: #2da44e; }
+.peek-standing.s-partial .peek-standing-dot { background: #f08c00; }
+.peek-standing.s-unsupported .peek-standing-dot { background: #cf222e; }
+.peek-standing.s-stale .peek-standing-dot { background: transparent; border: 1.5px dashed #8b949e; box-sizing: border-box; }
+.peek-standing-actions { display: flex; gap: 6px; margin-top: 6px; }
+.peek-standing-actions button { font-size: 12px; padding: 2px 8px; }
+.source-entry-status { margin-top: 2px; font-size: 11px; color: var(--muted); }
+.source-entry-status.s-supported { color: #2da44e; }
+.source-entry-status.s-partial { color: #f08c00; }
+.source-entry-status.s-unsupported { color: #cf222e; }
+
 .peek-status { font-size: 12px; color: var(--muted); }
 .peek-status.ok { color: var(--ok); }
 .peek-status.warn { color: var(--warn); }

@@ -182,12 +182,19 @@ export class AgentSignIn {
     if (this.url === null) {
       const actions = el('div', 'sign-in-actions');
       const own = account?.by === 'sign-in';
-      const begin = el('button', 'primary', account?.signed_in ? 'Sign in again' : 'Sign in');
-      begin.type = 'button';
-      begin.disabled = this.busy;
-      begin.title = 'Sign Claude in with your Claude account: a page to open, and a code to bring back';
-      begin.addEventListener('click', () => this.begin());
-      actions.append(begin);
+      // A sign-in that holds needs no button to make another: offered beside
+      // "Signed in as…", it reads as though something had failed. It is there
+      // when there is none, when this one is about to end, or when a request
+      // was just refused for it (the note says so).
+      const wanted = !!account && (!account.signed_in || !!this.note || endsSoon(account));
+      if (wanted) {
+        const begin = el('button', 'primary', account.signed_in ? 'Sign in again' : 'Sign in');
+        begin.type = 'button';
+        begin.disabled = this.busy;
+        begin.title = 'Sign Claude in with your Claude account: a page to open, and a code to bring back';
+        begin.addEventListener('click', () => this.begin());
+        actions.append(begin);
+      }
       // Only a sign-in made from this page is this page's to end: one made at a
       // terminal where texai runs is what that terminal goes by.
       if (own && account?.made_here) {
@@ -200,7 +207,8 @@ export class AgentSignIn {
         out.addEventListener('click', () => this.signOut());
         actions.append(out);
       }
-      root.append(actions);
+      // Nothing to offer: the line above says all there is.
+      if (actions.childElementCount) root.append(actions);
     } else {
       const form = el('form', 'sign-in-steps');
       const steps = el('ol');

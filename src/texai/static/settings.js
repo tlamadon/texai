@@ -17,6 +17,11 @@ const el = (tag, className, text) => {
   return node;
 };
 
+/** "Opus 5 with 1M context" as a label: "Opus 5". */
+function shortName(described) {
+  return (described || '').split(' with ')[0].trim();
+}
+
 export class AgentSettingsMenu {
   constructor() {
     this.els = {
@@ -25,7 +30,15 @@ export class AgentSettingsMenu {
       label: document.getElementById('agent-settings-label'),
       pop: document.getElementById('agent-settings-menu'),
     };
-    this.state = { model: null, effort: null, models: [], efforts: [] };
+    this.state = {
+      model: null,
+      effort: null,
+      models: [],
+      efforts: [],
+      catalog: [],
+      defaultModel: '',
+      web: null,
+    };
     this.busy = false;
     this._wire();
   }
@@ -46,11 +59,11 @@ export class AgentSettingsMenu {
   /** What /api/info, or an `agent_settings` event, says is in use. */
   set(agent) {
     if (!agent) return;
-    for (const key of ['model', 'effort', 'models', 'efforts']) {
+    for (const key of ['model', 'effort', 'models', 'efforts', 'catalog', 'defaultModel', 'web']) {
       if (key in agent) this.state[key] = agent[key];
     }
     // Nothing to choose with an agent that cannot be reached.
-    this.els.wrap.hidden = agent.available === false;
+    if ('available' in agent) this.els.wrap.hidden = agent.available === false;
     this._render();
   }
 
@@ -79,18 +92,34 @@ export class AgentSettingsMenu {
     }
   }
 
+  async chooseWeb(mode) {
+    this.toggle(false);
+    if (mode === this.state.web) return;
+    try {
+      this.set(await postJSON('api/web', { mode }));
+    } catch (err) {
+      showToast(err.message || String(err), { type: 'error' });
+    }
+  }
+
   _render() {
-    const { model, effort, models, efforts } = this.state;
+    const { model, effort, models, efforts, catalog, defaultModel, web } = this.state;
     const { button, label, pop } = this.els;
-    label.textContent = model || effort
-      ? [model || 'default', effort].filter(Boolean).join(' · ')
-      : 'Default model';
-    button.title = `Model: ${model || 'the agent’s default'} — effort: ${effort || 'default'}`;
+    // The model in use is always named: the one chosen, or what the default
+    // is today once the runtime has said ("Opus 5").
+    const known = new Map(catalog.map((entry) => [entry.value, entry]));
+    const nameOf = (value) => known.get(value)?.name || value;
+    const inUse = model ? nameOf(model) : shortName(defaultModel) || 'Default model';
+    label.textContent = [inUse, effort].filter(Boolean).join(' · ');
+    button.title =
+      `Model: ${model ? nameOf(model) : `the default${defaultModel ? ` (${defaultModel})` : ''}`}` +
+      ` — effort: ${effort || 'default'}`;
     if (pop.hidden) return;
 
-    const item = (text, on, pick) => {
+    const item = (text, on, pick, hint = '') => {
       const node = el('button', 'menu-item check', text);
       node.type = 'button';
+      if (hint) node.title = hint;
       node.setAttribute('role', 'menuitemradio');
       node.setAttribute('aria-pressed', String(on));
       node.addEventListener('click', pick);
@@ -104,13 +133,33 @@ export class AgentSettingsMenu {
     });
     pop.replaceChildren(
       el('div', 'menu-label', 'Model'),
-      item('Default', !model, () => this.choose({ model: null })),
-      ...listed.map((name) => item(name, name === model, () => this.choose({ model: name }))),
+      item(
+        defaultModel ? `Default (${shortName(defaultModel)})` : 'Default',
+        !model,
+        () => this.choose({ model: null }),
+        defaultModel
+      ),
+      ...listed.map((name) =>
+        item(nameOf(name), name === model, () => this.choose({ model: name }), known.get(name)?.description)
+      ),
       other,
       el('div', 'menu-rule'),
       el('div', 'menu-label', 'Effort'),
       item('Default', !effort, () => this.choose({ effort: null })),
       ...efforts.map((name) => item(name, name === effort, () => this.choose({ effort: name }))),
     );
+    // Whether the agent may search the web, read pages and download papers,
+    // where it can at all.
+    if (web) {
+      const choice = (mode, text, hint) =>
+        item(text, web === mode, () => this.chooseWeb(mode), hint);
+      pop.append(
+        el('div', 'menu-rule'),
+        el('div', 'menu-label', 'Web search and downloads'),
+        choice('ask', 'Ask me first', 'The agent asks in the chat before it searches, reads a page or downloads a paper'),
+        choice('always', 'Always allow', 'The agent searches, reads pages and downloads papers without asking'),
+        choice('never', 'Never', 'The agent keeps to the project')
+      );
+    }
   }
 }

@@ -125,6 +125,22 @@ class ChatRequest(BaseModel):
         return self
 
 
+class WebMode(BaseModel):
+    """Whether the agent may look at the web for this project."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    mode: str = Field(pattern="^(ask|always|never)$")
+
+
+class PermissionAnswer(BaseModel):
+    """The answer to something the agent asked leave for."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    answer: str = Field(pattern="^(allow|always|deny)$")
+
+
 class RetryRequest(BaseModel):
     """Ask again for a change that is being turned down: one new edit, or with
     ``alternatives`` that many versions to pick from."""

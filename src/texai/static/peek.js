@@ -12,7 +12,13 @@
 // each would change marked, to pick one or dismiss them all.
 
 import { postJSON } from './api.js';
-import { describeSource, shortAuthors, sourceTarget } from './annotations.js';
+import {
+  describeSource,
+  describeStatus,
+  shortAuthors,
+  sourceStatus,
+  sourceTarget,
+} from './annotations.js';
 import { markChosen, renderOffer } from './options.js';
 import { renderMarkdown } from './markdown.js';
 import { PdfViewer } from './viewer.js';
@@ -139,6 +145,53 @@ export class PeekPanel {
     if (meta.length) detail.append(el('div', 'peek-meta', meta.join(' · ')));
     if (source.quote) detail.append(el('blockquote', 'peek-quote', source.quote));
     if (source.note) detail.append(el('div', 'peek-note', source.note));
+
+    // How the source stands against its sentence, and what can be done about
+    // it: have the agent check (or check again), and, when the sentence says
+    // more than the source does, ask for a wording the source supports.
+    const item = this.item;
+    if (item?.kind === 'src' || item?.source) {
+      const status = sourceStatus(item);
+      const stands = el('div', `peek-standing s-${status}`);
+      stands.append(el('span', 'peek-standing-dot'), el('span', '', describeStatus(item)));
+      detail.append(stands);
+      if (this.onAsk) {
+        // The sentence: a record's marker names its line; an inline %@src is
+        // about the line below it.
+        const line = item.about ?? (item.end ?? item.line) + 1;
+        const where = `${item.file}:${line}`;
+        const named = { label: '#', paper: '@' }[source.type] || '';
+        const which = `${named}${sourceTarget(source).replace(/^[@#]/, '')}`;
+        const row = el('div', 'peek-standing-actions');
+        const ask = (label, hint, message) => {
+          const node = el('button', 'ghost', label);
+          node.type = 'button';
+          node.title = hint;
+          node.addEventListener('click', () => this.onAsk(message));
+          row.append(node);
+        };
+        ask(
+          status === 'unchecked' ? 'Check' : 'Check again',
+          'Have the agent read the sentence and the source, and say whether one backs the other',
+          `Check whether the sentence at ${where} is backed by its source ${which}: read the ` +
+            'sentence and what the source actually says, then record the verdict and a short ' +
+            'reason with assess_source.'
+        );
+        if (status === 'partial' || status === 'unsupported') {
+          ask(
+            'Suggest a fix',
+            'Ask for wordings of the sentence that the source does support, to pick from',
+            `The sentence at ${where} is ${status === 'partial' ? 'only partly' : 'not'} supported ` +
+              `by its source ${which}` +
+              (item.check?.why ? ` (${item.check.why})` : '') +
+              '. Offer versions of the sentence that the source does support, with ' +
+              'offer_options, keeping its %# marker; or, if no honest rewording will do, say ' +
+              'what kind of source the claim needs.'
+          );
+        }
+        detail.append(row);
+      }
+    }
 
     actions.replaceChildren();
     const button = (label, title, onClick) => {

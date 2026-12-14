@@ -550,6 +550,13 @@ const peek = new PeekPanel();
 peek.pdfUrl = () => `api/pdf?v=${encodeURIComponent(pdfVersion ?? 'initial')}`;
 peek.onEdit = (file, line) => editAt(file, line);
 peek.onShowInPaper = (location) => showLocation(location);
+// "Check" and "Suggest a fix" on a source: a request to the agent, shown running.
+peek.onAsk = async (message) => {
+  if (await chat.ask(message)) {
+    setPanelVisible(true);
+    chat.setView('chat');
+  }
+};
 notes.onPeek = (item) => {
   setPanelVisible(true);
   chat.setView('peek');
@@ -557,6 +564,12 @@ notes.onPeek = (item) => {
 };
 // A marked passage carries a column when the word was pinned down.
 chat.onEdit = (file, line, column, word) => editAt(file, line, word ? column : null);
+// The agent is waiting for an answer in the chat: bring it into view.
+chat.onAttention = () => {
+  setPanelVisible(true);
+  chat.setView('chat');
+  showToast('The agent is asking for permission, in the chat.');
+};
 chat.onNavigate = (event) => {
   showLocation(event);
   if (event.why) showToast(event.why);
