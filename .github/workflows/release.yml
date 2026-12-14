@@ -220,9 +220,56 @@ jobs:
           done
           exit 1
 
+      # The application itself, started as a person starts it: its window has
+      # to come up on texai's page, and Quit has to stop texai. A picture of
+      # the screen is kept, since nobody is there to look.
+      - name: The application must open its window on texai
+        run: |
+          version="${{ steps.version.outputs.version }}"
+          # The check before this one may still be letting go of the port.
+          for wait in $(seq 1 20); do
+            curl -s --max-time 1 http://127.0.0.1:8765/ > /dev/null || break
+            sleep 1
+          done
+          rm -rf /tmp/texai-app && mkdir /tmp/texai-app
+          hdiutil attach "dist/texai-$version.dmg" -mountpoint /tmp/texai-dmg -nobrowse
+          cp -R /tmp/texai-dmg/texai.app /tmp/texai-app/
+          hdiutil detach /tmp/texai-dmg || true
+          # The folder it would ask for, answered beforehand.
+          support="$HOME/Library/Application Support/texai"
+          mkdir -p "$support" /tmp/texai-docs
+          printf %s /tmp/texai-docs > "$support/folder"
+          open /tmp/texai-app/texai.app
+          ok=no
+          for wait in $(seq 1 90); do
+            if curl -s --max-time 2 http://127.0.0.1:8765/api/workspaces | grep -q "\"version\":\"$version\""; then
+              ok=yes
+              break
+            fi
+            sleep 2
+          done
+          sleep 6
+          mkdir -p shots
+          screencapture -x shots/texai-window.png || true
+          osascript -e 'tell application "System Events" to get name of every window of (first process whose name is "texai")' || true
+          osascript -e 'tell application "texai" to quit' || true
+          sleep 6
+          if curl -s --max-time 2 http://127.0.0.1:8765/api/workspaces > /dev/null; then
+            echo "texai is still answering after Quit"; exit 1
+          fi
+          tail -n 20 "$support/texai.log" || true
+          [ "$ok" = yes ]
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: texai-${{ steps.version.outputs.version }}-screenshot
+          path: shots/
+          if-no-files-found: ignore
+
       - uses: actions/upload-artifact@v4
         with:
-          name: dmg
+          name: texai-${{ steps.version.outputs.version }}-mac
           path: dist/*.dmg
 
       - name: Attach to the release

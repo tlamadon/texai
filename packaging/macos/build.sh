@@ -3,11 +3,12 @@
 #
 #   packaging/macos/build.sh VERSION OUTPUT_DIR
 #
-# The application is a few kilobytes of script and one program, `uv`, for both
-# kinds of Mac. It holds no texai: uv fetches release VERSION on first start,
-# and the Update button in texai changes which release that is (see
-# packaging/launcher.sh). So this is rebuilt only when the wrapper changes,
-# though the release workflow builds it each time for the version it names.
+# The application is a small program (main.swift: a window with texai's page
+# in it) and one other, `uv`, both for either kind of Mac. It holds no texai:
+# uv fetches release VERSION on first start, and the Update button in texai
+# changes which release that is (see packaging/launcher.sh). So this needs
+# rebuilding only when the wrapper changes, though the release workflow builds
+# it each time for the version it names.
 #
 # Not signed with an Apple Developer certificate: macOS asks the person to
 # allow it once (System Settings > Privacy & Security > Open Anyway). It is
@@ -21,12 +22,17 @@ here=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "$here/../.." && pwd)
 work=$(mktemp -d)
 app="$work/texai.app"
-
-# The applet: compiled to stay open, so it has a Dock icon and a Quit.
-osacompile -s -o "$app" "$here/texai.applescript"
 res="$app/Contents/Resources"
+mkdir -p "$app/Contents/MacOS" "$res"
 
-# uv, for Apple Silicon and Intel in one file.
+# The program, for Apple Silicon and Intel in one file.
+for arch in arm64 x86_64; do
+  swiftc -O -swift-version 5 -target "$arch-apple-macos12.0" \
+    "$here/main.swift" -o "$work/texai-$arch"
+done
+lipo -create "$work/texai-arm64" "$work/texai-x86_64" -output "$app/Contents/MacOS/texai"
+
+# uv, likewise.
 base="https://github.com/astral-sh/uv/releases/latest/download"
 for arch in aarch64 x86_64; do
   curl -LsSf "$base/uv-$arch-apple-darwin.tar.gz" | tar -xz -C "$work"
@@ -40,23 +46,46 @@ cp "$root/packaging/launcher.sh" "$here/start.sh" "$res/"
 chmod +x "$res/launcher.sh" "$res/start.sh"
 printf '%s\n' "$version" > "$res/version"
 
-# texai's own icon in place of the applet's.
+# texai's icon, at the sizes the Finder and the Dock ask for.
 icons="$work/texai.iconset"
 mkdir "$icons"
-for size in 16 32 128 256 512; do
-  sips -z "$size" "$size" "$root/src/texai/static/icon-512.png" \
-    --out "$icons/icon_${size}x${size}.png" > /dev/null
+source="$root/src/texai/static/icon-512.png"
+for size in 16 32 128 256; do
+  double=$(( size * 2 ))
+  sips -z "$size" "$size" "$source" --out "$icons/icon_${size}x${size}.png" > /dev/null
+  sips -z "$double" "$double" "$source" --out "$icons/icon_${size}x${size}@2x.png" > /dev/null
 done
-iconutil -c icns "$icons" -o "$res/applet.icns"
+sips -z 512 512 "$source" --out "$icons/icon_512x512.png" > /dev/null
+iconutil -c icns "$icons" -o "$res/texai.icns"
 
-plist="$app/Contents/Info.plist"
-/usr/libexec/PlistBuddy -c "Set :CFBundleName texai" "$plist"
-/usr/libexec/PlistBuddy -c "Add :CFBundleDisplayName string texai" "$plist" 2> /dev/null ||
-  /usr/libexec/PlistBuddy -c "Set :CFBundleDisplayName texai" "$plist"
-/usr/libexec/PlistBuddy -c "Add :CFBundleIdentifier string io.github.tlamadon.texai" "$plist" 2> /dev/null ||
-  /usr/libexec/PlistBuddy -c "Set :CFBundleIdentifier io.github.tlamadon.texai" "$plist"
-/usr/libexec/PlistBuddy -c "Add :CFBundleShortVersionString string $version" "$plist" 2> /dev/null ||
-  /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $version" "$plist"
+cat > "$app/Contents/Info.plist" << PLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleName</key><string>texai</string>
+  <key>CFBundleDisplayName</key><string>texai</string>
+  <key>CFBundleIdentifier</key><string>io.github.tlamadon.texai</string>
+  <key>CFBundleExecutable</key><string>texai</string>
+  <key>CFBundleIconFile</key><string>texai</string>
+  <key>CFBundlePackageType</key><string>APPL</string>
+  <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
+  <key>CFBundleShortVersionString</key><string>$version</string>
+  <key>CFBundleVersion</key><string>$version</string>
+  <key>LSMinimumSystemVersion</key><string>12.0</string>
+  <key>LSApplicationCategoryType</key><string>public.app-category.productivity</string>
+  <key>NSHighResolutionCapable</key><true/>
+  <key>NSPrincipalClass</key><string>NSApplication</string>
+  <!-- The page is texai on this machine, over plain HTTP on loopback. -->
+  <key>NSAppTransportSecurity</key>
+  <dict>
+    <key>NSAllowsLocalNetworking</key><true/>
+    <key>NSAllowsArbitraryLoadsInWebContent</key><true/>
+  </dict>
+</dict>
+</plist>
+PLIST
+plutil -lint "$app/Contents/Info.plist"
 
 # Ad-hoc: no certificate, but a signature all the same.
 codesign --force --deep --sign - "$app"

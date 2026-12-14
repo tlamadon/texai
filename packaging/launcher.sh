@@ -59,8 +59,9 @@ while :; do
   rm -f "$state/want"
   began=$(date +%s)
   echo "launcher: starting texai $version"
-  # The page is opened once: after an update it comes back by itself.
-  if [ "$first" -eq 1 ]; then
+  # The page is opened once: after an update it comes back by itself. And not
+  # at all for a launcher that shows the page itself (TEXAI_LAUNCHER_NO_OPEN).
+  if [ "$first" -eq 1 ] && [ -z "${TEXAI_LAUNCHER_NO_OPEN:-}" ]; then
     # shellcheck disable=SC2086
     "$uv" tool run ${TEXAI_LAUNCHER_UV_ARGS:-} --from "texai==$version" texai "$@" --open &
   else
