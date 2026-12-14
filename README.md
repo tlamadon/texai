@@ -314,6 +314,10 @@ Beside the ✦ and the comment button there is a third, **+**: it puts the
 selected passage on the chat's next message, as a Cmd/Ctrl-click does, for a
 request that takes more words or more passages than the box on the page.
 
+While the agent is at work on something, the ✦ and the comment button are
+there but greyed, and say so: they wait for it to finish. The **+** stays
+live, so the next request can be put together in the meantime.
+
 Offering costs nothing: the file is untouched until you pick. To decide later
 instead, **Keep as proposal** under the versions writes them into the source as
 `%@propose` lines above the passage (see *Proposals*). From there they outlast
@@ -1133,7 +1137,9 @@ look for everything attached to a sentence, told apart by shape.
 The verdict is the agent's, recorded with a one-line reason by its
 `assess_source` tool after reading both the sentence and the source; texai
 works out *stale* itself, from a fingerprint of the sentence kept with the
-check. A sentence with several sources shows the worst of them. In the Peek
+check. A sentence with several sources has a dot for each, side by side, in the order
+they are written (past four, a `+N` opens the list of all); its underline takes
+the colour of the worst. In the Peek
 tab the verdict and its reason sit under the source, with **Check** (or
 **Check again**) and, when the source falls short, **Suggest a fix**, which
 asks for wordings the source does support, to pick from like any other

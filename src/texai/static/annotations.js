@@ -32,6 +32,7 @@ const SOURCES_KEY = 'texai:show-sources';
 // Room kept for the source icon between the text and the notes beside it.
 const SOURCE_GUTTER = 12;
 const DOT_STEP = 13; // px from one dot in the margin to the next beside it
+const MAX_SOURCE_DOTS = 5; // a sentence with more shows four and a count
 const POPUP_WIDTH = 320; // px
 const BAR_GAP = 12; // px: must match paraguide.js, so a label clears its bar
 const EDGE = 6; // px kept clear of the page's own edge
@@ -493,6 +494,10 @@ export class AnnotationLayer {
 
   draw() {
     this.clear();
+    // Room beside the text for the widest row of source dots, so a comment's
+    // slip on the same line starts clear of them.
+    const most = Math.max(0, ...[...this._sourceGroups().values()].map((g) => g.items.length));
+    this._sourceGutter = Math.max(SOURCE_GUTTER, Math.min(most, MAX_SOURCE_DOTS) * DOT_STEP + 2);
     if (this.showSources) this._drawSources();
     else this.closePopup();
     if (!this.enabled || !this.items.length) return;
@@ -580,7 +585,7 @@ export class AnnotationLayer {
     if (!placed) return null;
     const { entry, rect } = placed;
     // Clear of the source icons, when they are shown, so neither covers the other.
-    const gutter = this.showSources && this.sources.length ? SOURCE_GUTTER : 0;
+    const gutter = this.showSources && this.sources.length ? this._sourceGutter : 0;
     const left = rect.left + rect.width + EDGE * 2 + gutter;
     const width = entry.el.clientWidth - left - EDGE;
 
@@ -756,53 +761,72 @@ export class AnnotationLayer {
       const top = last ? last.rect.top : this._place(group.anchor)?.rect.top;
       if (top == null) continue;
       const slot = `${entry.num}#${Math.round(top)}`;
-      const nth = taken.get(slot) || 0;
-      taken.set(slot, nth + 1);
 
-      const count = group.items.length;
-      const [only] = group.items;
-      // A dot, like a comment's, in the colour of how the source stands: one
-      // look for everything attached to a sentence, told apart by shape.
+      // A dot for each source, side by side, each in the colour of how that
+      // source stands: one look for everything attached to a sentence, told
+      // apart by shape. A sentence with more than fit shows the first few and
+      // a count that opens the whole list.
       const status = worstStatus(group.items);
-      const node = el('button', `note-source s-${status}`);
-      node.type = 'button';
-      node.dataset.key = group.key;
-      node.append(el('span', 'note-source-dot'));
-      if (count > 1) node.append(el('span', 'note-source-count', String(count)));
-      node.title =
-        count > 1
-          ? `${count} sources for this sentence: ${STATUS_WORDS[status].toLowerCase()} \u2014 click to list`
-          : `${describeSource(only.source)}\n${describeStatus(only)}\nClick to open \u00b7 Alt-click to edit`;
+      for (const line of lines) line.node.classList.add(`s-${status}`);
+      const nodes = lines.map((line) => line.node);
+      const shown =
+        group.items.length > MAX_SOURCE_DOTS
+          ? group.items.slice(0, MAX_SOURCE_DOTS - 1)
+          : group.items;
+      const rest = group.items.length - shown.length;
       // Where the notes are: in the gutter beside the text when the margin has
       // room for their slips, and in the column of dots at the page's edge,
       // just inside the comments' own, when it has not.
       const beside = column.left + column.width + 2;
-      const room = entry.el.clientWidth - (beside + EDGE * 2 + SOURCE_GUTTER) - EDGE;
-      if (room < MIN_NOTE_WIDTH) {
-        node.style.right = `${EDGE / 2 + DOT_STEP * (1 + nth)}px`;
-      } else {
-        node.style.left = `${beside + nth * (SOURCE_GUTTER + 2)}px`;
+      const room = entry.el.clientWidth - (beside + EDGE * 2 + this._sourceGutter) - EDGE;
+      const row = [];
+      const place = (node) => {
+        const nth = taken.get(slot) || 0;
+        taken.set(slot, nth + 1);
+        if (room < MIN_NOTE_WIDTH) node.style.right = `${EDGE / 2 + DOT_STEP * (1 + nth)}px`;
+        else node.style.left = `${beside + nth * DOT_STEP}px`;
+        node.style.top = `${top + 1}px`;
+        // Pointing at a mark shows which words it is about.
+        node.addEventListener('mouseenter', () => nodes.forEach((line) => line.classList.add('hot')));
+        node.addEventListener('mouseleave', () => {
+          if (this.popup?.key !== group.key) nodes.forEach((line) => line.classList.remove('hot'));
+        });
+        this._layerFor(entry).append(node);
+      };
+
+      for (const item of shown) {
+        const node = el('button', `note-source s-${sourceStatus(item)}`);
+        node.type = 'button';
+        node.dataset.key = group.key;
+        node.append(el('span', 'note-source-dot'));
+        node.title =
+          `${describeSource(item.source)}\n${describeStatus(item)}\n` +
+          'Click to open · Alt-click to edit';
+        node.addEventListener('click', (event) => {
+          event.stopPropagation();
+          if (event.altKey) this.onEdit?.(item.file, item.line);
+          else this.onPeek?.(item);
+        });
+        row.push(node);
       }
-      node.style.top = `${top + 1}px`;
-      for (const line of lines) line.node.classList.add(`s-${status}`);
-      node.classList.toggle('open', this.popup?.key === group.key);
-      // Pointing at the mark shows which words it is about.
-      const nodes = lines.map((line) => line.node);
-      node.addEventListener('mouseenter', () => nodes.forEach((line) => line.classList.add('hot')));
-      node.addEventListener('mouseleave', () => {
-        if (this.popup?.key !== group.key) nodes.forEach((line) => line.classList.remove('hot'));
-      });
-      node.addEventListener('click', (event) => {
-        event.stopPropagation();
-        if (count === 1) {
-          if (event.altKey) this.onEdit?.(only.file, only.line);
-          else this.onPeek?.(only);
-          return;
-        }
-        if (this.popup?.key === group.key) this.closePopup();
-        else this._openPopup(group, node, entry);
-      });
-      this._layerFor(entry).append(node);
+      if (rest > 0) {
+        const more = el('button', `note-source more s-${worstStatus(group.items.slice(shown.length))}`);
+        more.type = 'button';
+        more.dataset.key = group.key;
+        more.dataset.more = '1';
+        more.append(el('span', 'note-source-count', `+${rest}`));
+        more.title = `${rest} more source${rest > 1 ? 's' : ''} for this sentence — click to list them all`;
+        more.classList.toggle('open', this.popup?.key === group.key);
+        more.addEventListener('click', (event) => {
+          event.stopPropagation();
+          if (this.popup?.key === group.key) this.closePopup();
+          else this._openPopup(group, more, entry);
+        });
+        row.push(more);
+      }
+      // Read left to right in the order the sources are written, whichever
+      // side the row is anchored to: at the page's edge it grows leftwards.
+      for (const node of room < MIN_NOTE_WIDTH ? row.reverse() : row) place(node);
     }
 
     // The open list follows its mark through zooms; it goes if its sentence did.
@@ -871,7 +895,9 @@ export class AnnotationLayer {
 
   _iconFor(key) {
     for (const entry of this.viewer.pages) {
-      const node = entry.el.querySelector(`.note-source[data-key="${CSS.escape(key)}"]`);
+      // The count that opened the list, when there is one; else the first dot.
+      const at = `.note-source[data-key="${CSS.escape(key)}"]`;
+      const node = entry.el.querySelector(`${at}[data-more]`) || entry.el.querySelector(at);
       if (node) return { node, entry };
     }
     return null;

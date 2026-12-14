@@ -279,6 +279,21 @@ jobs:
           echo "version file: $(cat "$support/version")"
           [ "$started" = yes ] && [ "$updated" = yes ]
 
+          # And a newer application installed over an older one runs its own
+          # release, not the one the older application left the machine on.
+          printf '%s\n' "$older" > "$support/version"
+          open /tmp/texai-app/texai.app
+          adopted=no
+          for wait in $(seq 1 90); do
+            if running "$version"; then adopted=yes; break; fi
+            if running "$older"; then break; fi
+            sleep 2
+          done
+          echo "installed over $older, started on $version: $adopted"
+          osascript -e 'tell application "texai" to quit' || true
+          sleep 6
+          [ "$adopted" = yes ]
+
       - uses: actions/upload-artifact@v4
         if: always()
         with:

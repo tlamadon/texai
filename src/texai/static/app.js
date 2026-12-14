@@ -271,12 +271,13 @@ ask = new PageAsk({
   viewer,
   container: els.container,
   select: (passage) => recordSelection(passage),
-  available: () => chat.agent.available && !chat.busy,
+  available: () => chat.agent.available,
+  busy: () => chat.busy,
   onComment: (passage) => comments.compose(forComment(onSlide(passage))),
   onEdit: (passage) => editPicked(passage),
   onAttach: (passage) => attachPicked(passage),
   onSource: (passage) => openPickedSource(passage),
-  canComment: () => !chat.busy,
+  canComment: () => true,
   onChanges: () => marks.reveal(),
   reviewing: () => !marks.auto,
   onOpenChat: () => {
@@ -564,6 +565,8 @@ notes.onPeek = (item) => {
 };
 // A marked passage carries a column when the word was pinned down.
 chat.onEdit = (file, line, column, word) => editAt(file, line, word ? column : null);
+// What waits on the agent hears it start and finish: the icons on a selection.
+chat.onBusy = () => ask?.refreshWaiting();
 // The agent is waiting for an answer in the chat: bring it into view.
 chat.onAttention = () => {
   setPanelVisible(true);

@@ -54,6 +54,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate,
       return
     }
     documents = folder
+    adoptBundledVersion()
     buildWindow()
     startLauncher(documents: documents)
     waitForServer(since: Date())
@@ -268,6 +269,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate,
   func buildWindow() {
     let configuration = WKWebViewConfiguration()
     configuration.websiteDataStore = .default()
+    // The page is a document being read, not text being written: the system's
+    // own helpers on a selection (Writing Tools, "Ask Siri…") are in the way
+    // of texai's, which appear in the same place.
+    if #available(macOS 15.0, *) {
+      configuration.writingToolsBehavior = .none
+    }
     // The page's own Update button asks here, so there is one way to update.
     configuration.userContentController.add(self, name: "texaiUpdate")
     // "New workspace": the Mac's own open dialog, and what to do when the
@@ -278,6 +285,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate,
     web.navigationDelegate = self
     web.uiDelegate = self
     web.allowsBackForwardNavigationGestures = false
+    // No preview bubble on a pressed link either: links here are texai's own.
+    web.allowsLinkPreview = false
 
     let screen = NSScreen.main?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
     let size = NSSize(width: min(1500, screen.width * 0.9), height: min(1000, screen.height * 0.9))
@@ -325,6 +334,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate,
       (try? String(contentsOf: resources.appendingPathComponent("version"), encoding: .utf8)) ?? ""
     let version = kept.trimmingCharacters(in: .whitespacesAndNewlines)
     return version.isEmpty ? bundled.trimmingCharacters(in: .whitespacesAndNewlines) : version
+  }
+
+  /// A newer application brings a newer texai: installing one should not
+  /// leave the machine on the release an older one was last running. The
+  /// release kept is only ever moved forward here, so an update made from
+  /// inside an older application is not undone by starting it again.
+  func adoptBundledVersion() {
+    let bundled =
+      ((try? String(contentsOf: resources.appendingPathComponent("version"), encoding: .utf8)) ?? "")
+      .trimmingCharacters(in: .whitespacesAndNewlines)
+    let kept = ((try? String(contentsOf: versionFile, encoding: .utf8)) ?? "")
+      .trimmingCharacters(in: .whitespacesAndNewlines)
+    // (Not in the test that starts on an older release to watch it update.)
+    if ProcessInfo.processInfo.environment["TEXAI_APP_UPDATE_NOW"] != nil { return }
+    if parts(bundled) != nil, kept.isEmpty || isNewer(bundled, than: kept) {
+      writeVersion(bundled)
+    }
   }
 
   func writeVersion(_ version: String) {

@@ -547,6 +547,9 @@ button.update-pill:hover:not(:disabled) { background: rgba(63, 185, 80, 0.15); }
   font-weight: 700;
   line-height: 1;
 }
+/* More sources than there are dots for: how many, in the colour of the worst
+   of them, opening the list of all. */
+.note-layer .note-source.more { color: var(--dot); opacity: 1; padding: 0 2px; }
 
 /* A sourced sentence: a faint dotted underline, from its first word to its
    last, in the colour of how its source stands; solid, with a light wash over
@@ -1532,6 +1535,10 @@ body.offer-in-bar .ask-button { display: none; }
   cursor: pointer;
 }
 .ask-button:hover { filter: brightness(1.15); }
+/* Waiting for the agent to finish: there, and not to be pressed yet. */
+.ask-button:disabled,
+.ask-button:disabled:hover { opacity: 0.4; cursor: default; filter: none; }
+.pick-bar .pick-action:disabled { opacity: 0.45; }
 /* Its neighbour, for a comment rather than a request: quieter, since it needs
    no agent and does nothing on its own. */
 .ask-button.comment-button {

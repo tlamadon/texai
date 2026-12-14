@@ -415,7 +415,10 @@ export class ChatPanel {
   }
 
   _setBusy(busy) {
+    const changed = this.busy !== busy;
     this.busy = busy;
+    // What waits on the agent, elsewhere on the page, hears it start and finish.
+    if (changed) this.onBusy?.(busy);
     this.els.send.disabled = busy;
     this.els.interrupt.hidden = !busy;
     this.sessions.setBusy(busy);

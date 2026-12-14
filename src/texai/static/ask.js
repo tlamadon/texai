@@ -82,6 +82,7 @@ export class PageAsk {
     onOpenChat,
     onComment,
     canComment,
+    busy = () => false,
     onEdit,
     onAttach,
     onSource,
@@ -102,6 +103,9 @@ export class PageAsk {
     this.onAttach = onAttach;
     this.onSource = onSource;
     this.canComment = canComment || (() => true);
+    // The agent is at work on something: what needs it waits, greyed, with a
+    // word on why, where it used simply not to appear.
+    this.busy = busy;
 
     // What is on offer: the passage under the button, before anything is asked.
     this.offer = null;
@@ -292,10 +296,9 @@ export class PageAsk {
   /** Put the button at the end of the current selection, if it is a passage on the page. */
   _offerSelection() {
     this._hideOffer();
-    const asking = this.ask?.state === 'sending' || this.ask?.state === 'working';
-    const canAsk = this.available() && !asking;
-    const canComment = !!this.onComment && this.canComment() && !asking;
-    if (!canAsk && !canComment) return;
+    const canAsk = this.available();
+    const canComment = !!this.onComment && this.canComment();
+    if (!canAsk && !canComment && !this.onAttach) return;
     const info = this.viewer.getSelectionInfo();
     if (!info) return;
     const passage = this._capture(info);
@@ -305,8 +308,33 @@ export class PageAsk {
     this.commentButton.hidden = !canComment;
     this.editButton.hidden = true;
     this.attachButton.hidden = !this.onAttach;
+    this.refreshWaiting();
     this._placeButton();
     this._syncBar();
+  }
+
+  /** Whether the agent is at work, here or from the chat. */
+  _waiting() {
+    return this.busy() || this.ask?.state === 'sending' || this.ask?.state === 'working';
+  }
+
+  /**
+   * While the agent is at work the passage can still be put on the next
+   * message; asking, commenting and editing wait for it, greyed, and say so.
+   * Called again when the agent starts or finishes, for what is on offer then.
+   */
+  refreshWaiting() {
+    const waiting = this._waiting();
+    const why = 'The agent is working: available when it has finished';
+    const held = [this.button, this.commentButton, this.editButton];
+    for (const name of ['ask', 'comment', 'edit']) {
+      if (this.barActions?.[name]) held.push(this.barActions[name]);
+    }
+    for (const button of held) {
+      button.dataset.title ??= button.title;
+      button.disabled = waiting;
+      button.title = waiting ? why : button.dataset.title;
+    }
   }
 
   /**
@@ -315,16 +343,16 @@ export class PageAsk {
    */
   offerPassage(passage) {
     this._hideOffer();
-    const asking = this.ask?.state === 'sending' || this.ask?.state === 'working';
-    const canAsk = this.available() && !asking;
-    const canComment = !!this.onComment && this.canComment() && !asking;
-    const canEdit = !!this.onEdit && !!passage.source && this.canComment() && !asking;
-    if (!canAsk && !canComment && !canEdit) return false;
+    const canAsk = this.available();
+    const canComment = !!this.onComment && this.canComment();
+    const canEdit = !!this.onEdit && !!passage.source && this.canComment();
+    if (!canAsk && !canComment && !canEdit && !this.onAttach) return false;
     this.offer = passage;
     this.button.hidden = !canAsk;
     this.commentButton.hidden = !canComment;
     this.editButton.hidden = !canEdit;
     this.attachButton.hidden = !this.onAttach;
+    this.refreshWaiting();
     // The buttons sit by the icon, between two lines; lighting the block up
     // says which one they are for.
     this.offerMarks = (passage.source?.rects || []).map((rect) => {
@@ -448,7 +476,7 @@ export class PageAsk {
   /** Open the request box on the passage on offer. */
   open() {
     const passage = this.offer;
-    if (!passage || this.button.hidden) return;
+    if (!passage || this.button.hidden || this.button.disabled) return;
     this._hideOffer();
     this.close();
     window.getSelection()?.removeAllRanges();
