@@ -31,6 +31,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate,
   var updatingFrom: String?
   var restarting = false
   var updateItem: NSMenuItem?
+  // A document picked in the open dialog that texai could not take until it
+  // had been restarted on a wider folder: made a workspace once it is back.
+  var pendingPick: String?
 
   lazy var resources: URL = Bundle.main.resourceURL!
   lazy var state: URL = {
@@ -60,27 +63,112 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate,
     }
   }
 
-  /// Where the documents are: asked once, and kept. texai opens only what is under it.
+  var folderFile: URL { state.appendingPathComponent("folder") }
+
+  /// Where texai may open documents from: everything under it can be made a
+  /// workspace. The home folder unless another was chosen (the texai menu),
+  /// so a document is simply picked in the open dialog, wherever it is.
   func documentsFolder() -> String? {
-    let kept = state.appendingPathComponent("folder")
-    if let path = try? String(contentsOf: kept, encoding: .utf8)
+    if let path = try? String(contentsOf: folderFile, encoding: .utf8)
       .trimmingCharacters(in: .whitespacesAndNewlines), !path.isEmpty,
       FileManager.default.fileExists(atPath: path)
     {
       return path
     }
+    let home = FileManager.default.homeDirectoryForCurrentUser.path
+    try? home.write(to: folderFile, atomically: true, encoding: .utf8)
+    return home
+  }
+
+  /// The texai menu's "Documents Folder…": keep texai to one folder, or widen it.
+  @objc func chooseDocumentsFolder(_ sender: Any?) {
     let panel = NSOpenPanel()
     panel.canChooseDirectories = true
     panel.canChooseFiles = false
     panel.allowsMultipleSelection = false
-    panel.canCreateDirectories = true
     panel.prompt = "Choose"
+    panel.directoryURL = URL(fileURLWithPath: documents)
     panel.message =
-      "Where are your LaTeX documents? texai opens only what is under the folder you choose."
-    NSApp.activate(ignoringOtherApps: true)
-    guard panel.runModal() == .OK, let url = panel.url else { return nil }
-    try? url.path.write(to: kept, atomically: true, encoding: .utf8)
-    return url.path
+      "texai opens only documents under this folder (now \(documents)). Workspaces outside the new one stay listed but will not open."
+    guard panel.runModal() == .OK, let url = panel.url, url.path != documents else { return }
+    useFolder(url.path)
+  }
+
+  /// Start texai again on another folder, and show its page.
+  func useFolder(_ path: String) {
+    try? path.write(to: folderFile, atomically: true, encoding: .utf8)
+    documents = path
+    restartServer(title: "Restarting texai…", detail: "Now opening documents under \(path).")
+  }
+
+  func restartServer(title: String, detail: String) {
+    restarting = true
+    loaded = false
+    showStarting(detail, title: title)
+    let old = launcher
+    DispatchQueue.global().async {
+      if let process = old, process.isRunning {
+        process.terminate()
+        process.waitUntilExit()
+      }
+      DispatchQueue.main.async {
+        self.restarting = false
+        self.startLauncher(documents: self.documents)
+        self.waitForServer(since: Date())
+      }
+    }
+  }
+
+  // ------------------------------------------------- picking a document
+  //
+  // "New workspace" on texai's page asks here (see home.js), and gets back the
+  // path picked in the Mac's own open dialog.
+
+  func pickDocument() {
+    let panel = NSOpenPanel()
+    panel.canChooseFiles = true
+    panel.canChooseDirectories = true
+    panel.allowsMultipleSelection = false
+    panel.prompt = "Open"
+    panel.message = "Choose a LaTeX document (its .tex), or the folder it is in."
+    panel.allowedFileTypes = ["tex"]
+    if lastPicked == nil { panel.directoryURL = URL(fileURLWithPath: documents) }
+    guard panel.runModal() == .OK, let url = panel.url else { return }
+    lastPicked = url.deletingLastPathComponent().path
+    handBack(url.path)
+  }
+
+  var lastPicked: String?
+
+  /// Give texai's page the path that was picked.
+  func handBack(_ path: String) {
+    guard let data = try? JSONSerialization.data(withJSONObject: [path]),
+      let list = String(data: data, encoding: .utf8)
+    else { return }
+    web.evaluateJavaScript("window.texaiPicked && window.texaiPicked(\(list)[0])", completionHandler: nil)
+  }
+
+  /// The document is outside the folder texai is kept to. Offer to widen it.
+  func widen(for path: String) {
+    let home = FileManager.default.homeDirectoryForCurrentUser.path
+    let wider = path.hasPrefix(home + "/") ? home : URL(fileURLWithPath: path).deletingLastPathComponent().path
+    let alert = NSAlert()
+    alert.messageText = "That document is outside texai's folder"
+    alert.informativeText =
+      "texai is set to open documents under \(documents). Open documents under \(wider) instead? texai restarts, and then opens the document."
+    alert.addButton(withTitle: "Use \(wider == home ? "my home folder" : "that folder")")
+    alert.addButton(withTitle: "Cancel")
+    guard alert.runModal() == .alertFirstButtonReturn else { return }
+    pendingPick = path
+    useFolder(wider)
+  }
+
+  func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+    // Back on texai's page after a restart for a document: make its workspace.
+    if loaded, let path = pendingPick, isOurs(webView.url) {
+      pendingPick = nil
+      DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { self.handBack(path) }
+    }
   }
 
   func startLauncher(documents: String) {
@@ -182,6 +270,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate,
     configuration.websiteDataStore = .default()
     // The page's own Update button asks here, so there is one way to update.
     configuration.userContentController.add(self, name: "texaiUpdate")
+    // "New workspace": the Mac's own open dialog, and what to do when the
+    // document picked is outside the folder texai is kept to.
+    configuration.userContentController.add(self, name: "texaiPick")
+    configuration.userContentController.add(self, name: "texaiWiden")
     web = WKWebView(frame: .zero, configuration: configuration)
     web.navigationDelegate = self
     web.uiDelegate = self
@@ -348,30 +440,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate,
   /// Stop texai, name the new release, start it, and show its page again.
   func swap(to latest: String, from current: String) {
     updatingFrom = current
-    restarting = true
-    loaded = false
     window.title = "texai — updating to \(latest)…"
-    showStarting("Restarting on \(latest).", title: "Updating texai…")
-    let old = launcher
-    DispatchQueue.global().async {
-      if let process = old, process.isRunning {
-        process.terminate()
-        process.waitUntilExit()
-      }
-      DispatchQueue.main.async {
-        self.writeVersion(latest)
-        self.restarting = false
-        self.startLauncher(documents: self.documents)
-        self.waitForServer(since: Date())
-      }
-    }
+    writeVersion(latest)
+    restartServer(title: "Updating texai…", detail: "Restarting on \(latest).")
   }
 
   /// The page's own Update button, pressed inside this window.
   func userContentController(
     _ userContentController: WKUserContentController, didReceive message: WKScriptMessage
   ) {
-    if message.name == "texaiUpdate" { checkForUpdates(quiet: true) }
+    switch message.name {
+    case "texaiUpdate":
+      checkForUpdates(quiet: true)
+    case "texaiPick":
+      pickDocument()
+    case "texaiWiden":
+      if let body = message.body as? [String: Any], let path = body["path"] as? String {
+        widen(for: path)
+      }
+    default:
+      break
+    }
   }
 
   /// Closing the window leaves texai running, as an agent may be at work:
@@ -416,6 +505,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate,
       keyEquivalent: "")
     update.target = self
     updateItem = update
+    let folder = appMenu.addItem(
+      withTitle: "Documents Folder…", action: #selector(chooseDocumentsFolder(_:)),
+      keyEquivalent: "")
+    folder.target = self
     appMenu.addItem(.separator())
     appMenu.addItem(withTitle: "Hide texai", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
     appMenu.addItem(.separator())

@@ -43,7 +43,8 @@ from .agent import create_agent
 from .agent_tools import TOOLS_MOUNT, TOOLS_PATH
 from .config import AppConfig
 from .events import EventBus
-from .models import WorkspaceChange, WorkspaceCreate
+from .demo import DemoError, place_demo
+from .models import WorkspaceChange, WorkspaceCreate, WorkspaceExample
 from .paths import PathOutsideRootError
 from .quick import QuickSession
 from .server import MANIFEST, NO_STORE, STATIC_DIR, RevalidatingStatic, create_app
@@ -500,6 +501,25 @@ def create_hub(hub: Hub) -> FastAPI:
     async def create_workspace(body: WorkspaceCreate) -> dict[str, Any]:
         workspace = await asyncio.to_thread(registry.create, body.path, body.name, body.document)
         return {"workspace": hub.describe(workspace)}
+
+    @app.post("/api/workspaces/example")
+    async def example_workspace(body: WorkspaceExample) -> dict[str, Any]:
+        """One of texai's own documents as a workspace, to try it on: copied
+        under the server's directory the first time, and opened from there after."""
+
+        def make() -> Workspace:
+            try:
+                tex = place_demo(body.name, registry.base)
+            except DemoError as exc:
+                raise WorkspaceError("no_example", str(exc), status=500) from exc
+            try:
+                return registry.create(str(tex), f"Example {body.name}")
+            except WorkspaceError as exc:
+                if exc.code == "exists" and exc.extra.get("workspace"):
+                    return registry.get(exc.extra["workspace"])
+                raise
+
+        return {"workspace": hub.describe(await asyncio.to_thread(make))}
 
     @app.patch("/api/workspaces/{workspace_id}")
     async def change_workspace(workspace_id: str, body: WorkspaceChange) -> dict[str, Any]:

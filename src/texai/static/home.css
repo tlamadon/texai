@@ -45,6 +45,18 @@ body.home { font-size: 14px; }
 }
 .home-head h1 { margin: 0 0 4px; font-size: 22px; font-weight: 600; }
 .home-lede { margin: 0; color: var(--muted); }
+.home-examples { margin: 6px 0 0; color: var(--muted); font-size: 13px; }
+.home-examples .link {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--accent);
+  font: inherit;
+  cursor: pointer;
+  min-height: 0;
+}
+.home-examples .link:hover { text-decoration: underline; }
+.home-examples .link:disabled { opacity: 0.6; cursor: default; }
 .home-head button { flex: none; padding: 7px 14px; }
 
 .home-find {

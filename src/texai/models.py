@@ -361,6 +361,14 @@ class WorkspaceCreate(BaseModel):
     document: str | None = Field(default=None, max_length=255)
 
 
+class WorkspaceExample(BaseModel):
+    """One of texai's own documents, to try it on: a paper or a deck of slides."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    name: str = Field(pattern="^(paper|slides)$")
+
+
 class WorkspaceChange(BaseModel):
     model_config = ConfigDict(extra="forbid")
 

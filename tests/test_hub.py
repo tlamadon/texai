@@ -519,3 +519,45 @@ def test_the_icon_is_given_without_the_token_and_nothing_else_is(registry: Regis
         assert client.get("/w/alpha/manifest.webmanifest").status_code == 401
         assert hub._sessions == {}
 
+
+
+# ------------------------------------------------------------ the examples
+
+
+@pytest.mark.parametrize(("name", "tex"), [("paper", "main.tex"), ("slides", "talk.tex")])
+def test_an_example_is_copied_once_and_is_a_workspace_like_any_other(
+    registry: Registry, base: Path, name: str, tex: str
+):
+    client = client_for(hub_for(registry))
+    made = client.post("/api/workspaces/example", json={"name": name})
+    assert made.status_code == 200
+    workspace = made.json()["workspace"]
+    assert workspace["name"] == f"Example {name}"
+    # Under the server's own directory, in a folder of its own, without what a build leaves.
+    copy = base / "texai-examples" / name
+    assert (copy / tex).is_file() and not list(copy.glob("*.aux"))
+
+    # Asked for again, it is the same workspace, and what was done to it stays.
+    (copy / tex).write_text((copy / tex).read_text() + "% mine\n")
+    again = client.post("/api/workspaces/example", json={"name": name}).json()["workspace"]
+    assert again["id"] == workspace["id"]
+    assert (copy / tex).read_text().endswith("% mine\n")
+    assert [w["id"] for w in client.get("/api/workspaces").json()["workspaces"]].count(workspace["id"]) == 1
+
+
+def test_only_the_examples_there_are_can_be_asked_for(registry: Registry):
+    client = client_for(hub_for(registry))
+    assert client.post("/api/workspaces/example", json={"name": "thesis"}).status_code == 422
+
+
+def test_a_path_given_whole_is_taken_when_it_is_under_the_servers_directory(
+    registry: Registry, base: Path, tmp_path: Path
+):
+    """What the Mac application's open dialog hands back: a whole path."""
+    client = client_for(hub_for(registry))
+    inside = paper(base / "thesis")
+    made = client.post("/api/workspaces", json={"path": str(inside), "document": None})
+    assert made.status_code == 201
+    outside = paper(tmp_path / "elsewhere")
+    refused = client.post("/api/workspaces", json={"path": str(outside), "document": None})
+    assert refused.status_code == 403 and refused.json()["detail"]["error"] == "outside"

@@ -301,10 +301,52 @@ async function browse(path) {
   els.rows.scrollTop = 0;
 }
 
+// Inside the Mac application a document is picked with the Mac's own open
+// dialog, and the application hands the path back (window.texaiPicked). In a
+// browser there is no such thing, and the directories are walked here.
+const native = window.webkit?.messageHandlers;
+
 els.create.addEventListener('click', () => {
+  if (native?.texaiPick) {
+    native.texaiPick.postMessage({ base: state?.base || '' });
+    return;
+  }
   els.picker.showModal();
   browse('');
 });
+
+window.texaiPicked = async (path) => {
+  try {
+    const { workspace } = await postJSON('api/workspaces', { path, document: null });
+    window.location.href = address(workspace.id);
+  } catch (err) {
+    if (err.code === 'exists' && err.detail.workspace) {
+      window.location.href = address(err.detail.workspace);
+    } else if (err.code === 'outside' && native?.texaiWiden) {
+      // Not under the folder texai was set to: the application can widen it.
+      native.texaiWiden.postMessage({ path });
+    } else {
+      showToast(err.message, { type: 'error' });
+    }
+  }
+};
+
+// texai's own documents, to try it on: copied under the server's directory
+// the first time, and the same copy opened after.
+for (const button of document.querySelectorAll('[data-example]')) {
+  button.addEventListener('click', async () => {
+    button.disabled = true;
+    try {
+      const { workspace } = await postJSON('api/workspaces/example', {
+        name: button.dataset.example,
+      });
+      window.location.href = address(workspace.id);
+    } catch (err) {
+      button.disabled = false;
+      showToast(err.message, { type: 'error' });
+    }
+  });
+}
 // A press on the backdrop is a press on the dialog itself, outside its form.
 els.picker.addEventListener('click', (event) => {
   if (event.target === els.picker) els.picker.close();

@@ -15,7 +15,7 @@ import shutil
 import tempfile
 from pathlib import Path
 
-__all__ = ["DEMOS", "DemoError", "demo_source", "unpack_demo"]
+__all__ = ["DEMOS", "EXAMPLES_DIR", "DemoError", "demo_source", "place_demo", "unpack_demo"]
 
 # name -> (directory in the package, directory in a checkout, the root .tex)
 DEMOS: dict[str, tuple[str, str, str]] = {
@@ -42,6 +42,28 @@ def demo_source(name: str) -> Path:
         if (candidate / tex).is_file():
             return candidate
     raise DemoError(f"the {name} demo is not part of this installation of texai")
+
+
+# Where `texai serve` keeps the examples it is asked for, under its directory.
+EXAMPLES_DIR = "texai-examples"
+
+
+def place_demo(name: str, base: Path) -> Path:
+    """A demo as a document of its own under ``base``, for a workspace: copied
+    to ``base/texai-examples/<name>`` the first time, and found there after,
+    with whatever has been done to it since. Returns its root ``.tex``."""
+    if name not in DEMOS:
+        raise DemoError(f"there is no {name} example; there are: {', '.join(DEMOS)}")
+    target = base / EXAMPLES_DIR / name
+    tex = target / DEMOS[name][2]
+    if tex.is_file():
+        return tex
+    source = demo_source(name)
+    try:
+        shutil.copytree(source, target, ignore=_LEFTOVERS, dirs_exist_ok=True)
+    except OSError as exc:
+        raise DemoError(f"could not copy the {name} example: {exc}") from exc
+    return tex
 
 
 def unpack_demo(name: str, parent: Path | None = None) -> Path:
