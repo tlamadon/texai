@@ -68,5 +68,18 @@ mkdir "$stage"
 cp -R "$app" "$stage/"
 ln -s /Applications "$stage/Applications"
 mkdir -p "$out"
-hdiutil create -volname "texai" -srcfolder "$stage" -ov -format UDZO "$out/texai-$version.dmg"
+# hdiutil sizes the image from the folder and comes up short for one large
+# file (uv), ending in "No space left on device": tell it the size, with room.
+# It also fails now and then on a busy runner, so it is tried a few times.
+size=$(( $(du -sm "$stage" | cut -f1) + 50 ))
+made=no
+for attempt in 1 2 3 4; do
+  if hdiutil create -volname "texai" -srcfolder "$stage" -size "${size}m" -fs HFS+ \
+    -ov -format UDZO "$out/texai-$version.dmg"; then
+    made=yes
+    break
+  fi
+  sleep 5
+done
+[ "$made" = yes ]
 echo "built $out/texai-$version.dmg"
