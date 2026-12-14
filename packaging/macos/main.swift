@@ -272,8 +272,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate,
     // The page is a document being read, not text being written: the system's
     // own helpers on a selection (Writing Tools, "Ask Siri…") are in the way
     // of texai's, which appear in the same place.
-    if #available(macOS 15.0, *) {
-      configuration.writingToolsBehavior = .none
+    // Asked for by name: the setting came with macOS 15, and this is built
+    // with tools that may be older than the Mac it runs on. -1 is "none".
+    if configuration.responds(to: Selector(("setWritingToolsBehavior:"))) {
+      configuration.setValue(-1, forKey: "writingToolsBehavior")
     }
     // The page's own Update button asks here, so there is one way to update.
     configuration.userContentController.add(self, name: "texaiUpdate")
