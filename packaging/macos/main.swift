@@ -409,7 +409,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate,
     window.title = "texai — fetching \(latest)…"
     let fetch = Process()
     fetch.executableURL = resources.appendingPathComponent("uv")
-    fetch.arguments = ["tool", "run", "--from", "texai==\(latest)", "texai", "--version"]
+    // Asked afresh: uv remembers for a while which releases there are, and
+    // would say there is no such one of a release PyPI has only just listed.
+    fetch.arguments = [
+      "tool", "run", "--refresh-package", "texai", "--from", "texai==\(latest)", "texai",
+      "--version",
+    ]
     if let handle = try? FileHandle(forWritingTo: log) {
       handle.seekToEndOfFile()
       fetch.standardOutput = handle

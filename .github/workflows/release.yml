@@ -194,6 +194,9 @@ jobs:
       - name: The application must start texai
         env:
           BROWSER: "true"
+          # uv remembers for ten minutes which releases there are: asked
+          # before PyPI lists this one, it would go on saying there is none.
+          TEXAI_LAUNCHER_UV_ARGS: "--refresh-package texai"
         run: |
           version="${{ steps.version.outputs.version }}"
           hdiutil attach "dist/texai-$version.dmg" -mountpoint /tmp/texai-dmg -nobrowse
