@@ -1079,6 +1079,44 @@ kbd {
 .inline-edit-bar .mic-button,
 .comment-bar .mic-button { width: 22px; height: 22px; padding: 0; }
 
+/* ---------------- the agent's sign-in ---------------- */
+
+/* Above the composer: where Claude's own sign-in stands, and the two steps to
+   a new one. Quiet until there is something to do. */
+.agent-account {
+  margin: 0 10px 8px;
+  padding: 8px 10px;
+  border: 1px solid var(--panel-border);
+  border-radius: 6px;
+  background: var(--panel);
+  font-size: 12.5px;
+}
+.agent-account[hidden] { display: none; }
+.agent-sign-in { display: flex; flex-direction: column; gap: 6px; }
+.sign-in-head { display: flex; align-items: flex-start; gap: 8px; }
+.sign-in-where { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.sign-in-close { flex: none; padding: 0 6px; }
+.sign-in-note { color: var(--warn); }
+.sign-in-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.sign-in-steps { display: flex; flex-direction: column; gap: 6px; margin: 0; }
+.sign-in-steps ol { margin: 0; padding-left: 1.3em; }
+.sign-in-steps li + li { margin-top: 6px; }
+.sign-in-steps label { display: grid; gap: 3px; }
+.sign-in-steps input {
+  box-sizing: border-box;
+  width: 100%;
+  padding: 4px 7px;
+  border: 1px solid var(--panel-border);
+  border-radius: 5px;
+  background: var(--bg);
+  color: var(--fg);
+  font: 12px ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+.sign-in-steps input:focus { outline: 1px solid var(--accent); border-color: var(--accent); }
+.sign-in-page { color: var(--accent); }
+.sign-in-problem { color: var(--err); overflow-wrap: anywhere; }
+.agent-status.clickable { cursor: pointer; }
+
 /* ---------------- toasts ---------------- */
 
 .toast-stack {
@@ -2814,5 +2852,6 @@ button.icon.on { color: var(--accent); border-color: var(--accent); }
   .comment-bar button { font-size: 14px; padding: 4px 12px; }
   .ask-input,
   .comment-input,
+  .sign-in-steps input,
   #composer-input { font-size: 16px; } /* smaller, and iOS zooms the page to it */
 }

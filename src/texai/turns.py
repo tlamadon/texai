@@ -20,6 +20,7 @@ from dataclasses import dataclass, field, replace
 from datetime import datetime
 from typing import Any, Awaitable, Callable
 
+from .account import credential_refused
 from .agent import AgentSession, AgentUnavailable
 from .build import BuildError, BuildResult, forced, run_build
 from .config import AppConfig
@@ -133,6 +134,9 @@ class Turn:
             "review": self.review,
             "costUsd": self.cost_usd,
             "error": self.error,
+            # The provider would not take the agent's credential: the page
+            # offers to sign in again (see texai.account).
+            "signIn": credential_refused(self.error),
             "reverted": self.reverted,
             "timing": self.timing,
             "sessionId": self.session_id,

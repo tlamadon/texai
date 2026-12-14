@@ -105,6 +105,7 @@ jobs:
               "texai/static/docask.js",
               "texai/static/folds.js",
               "texai/static/overview.js",
+              "texai/static/signin.js",
               "texai/static/home.html",
               "texai/static/home.js",
               "texai/static/home.css",

@@ -11,6 +11,7 @@ import { markChosen, markKept, renderOffer } from './options.js';
 import { ProgressBar, progressLabels } from './progress.js';
 import { SessionMenu, pastConversation } from './sessions.js';
 import { AgentSettingsMenu } from './settings.js';
+import { AgentSignIn, describeAccount } from './signin.js';
 import { showToast } from './toast.js';
 import { stopDictation } from './speech.js';
 
@@ -125,10 +126,23 @@ export class ChatPanel {
     } catch {
       this._renderStatus();
     }
+    // Claude's own sign-in: where it stands is a click on the status dot away,
+    // and the panel comes up by itself when there is something to do about it.
+    if (this.agent.kind === 'claude' && this.agent.available) {
+      this.signIn = new AgentSignIn({
+        host: document.getElementById('agent-account'),
+        onChanged: () => this._renderStatus(),
+      });
+      this.els.status.classList.add('clickable');
+      this.els.status.addEventListener('click', () => this.signIn.toggle());
+      this.signIn.check().then(() => this._renderStatus());
+    }
     await this.sessions.refresh();
 
     try {
       const history = await getJSON('api/turns');
+      // What is drawn from the past asks nothing of the reader now.
+      this._replaying = true;
       for (const turn of history.turns) {
         this._noteTurnSession(turn);
         if (turn.status === 'running') {
@@ -147,12 +161,14 @@ export class ChatPanel {
       }
       // Everything up to here is already on screen. Streaming from the start
       // would replay it all: entries drawn twice, old jumps scrolling the page.
+      this._replaying = false;
       this.lastEventId = history.lastEventId ?? this.lastEventId;
       this._setBusy(history.busy);
       this.onChangesUpdated?.();
     } catch {
       /* no history yet */
     }
+    this._replaying = false;
     // Resumed at launch, or switched since the last turn: say so, and what
     // was said there before.
     const current = this.agent.sessionId || null;
@@ -422,7 +438,9 @@ export class ChatPanel {
       // The usual state is a dot, not a word: the header is short of room, and
       // "ready" is only news when it stops being true.
       status.textContent = '';
-      status.title = `${this.agent.name || 'Agent'} is ready`;
+      status.title = this.signIn?.account
+        ? `${describeAccount(this.signIn.account)} Click for the sign-in.`
+        : `${this.agent.name || 'Agent'} is ready`;
       status.classList.add('ok');
     }
   }
@@ -732,6 +750,10 @@ export class ChatPanel {
 
   _finishCard(turn) {
     const card = this.cards.get(turn.id) || this._cardFor(turn);
+    // Refused for its credential: the way to a new sign-in comes to the reader.
+    if (turn.signIn && this.signIn && !this._replaying) {
+      this.signIn.show("Claude's sign-in was not accepted: it has ended, or was withdrawn.");
+    }
     this._badge(card, turn);
     if (card.progress) {
       card.progress.stop();

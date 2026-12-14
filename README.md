@@ -144,6 +144,26 @@ this to other people who sign in with their own Claude accounts needs approval
 from Anthropic, and API-key auth otherwise. That is about distribution, not
 about running it yourself.)
 
+### Signing Claude in from the page
+
+That sign-in ends, and renewing it used to mean a terminal on the machine texai
+runs on: awkward from a phone, or with `texai serve` left running elsewhere.
+The page can now do it:
+
+- **Click the agent's status dot** in the chat header to see where the sign-in
+  stands: whose it is, the plan, and when it ends.
+- **Sign in** gives two steps: a link to Claude's own sign-in page, which ends
+  by showing a code, and a field to paste the code into.
+- The panel **comes up by itself** when Claude is not signed in, when the
+  sign-in ends within three days, or when a request was refused for it.
+
+Underneath it is Claude Code's own `claude auth status` and `claude auth
+login`, run as you would run them: texai passes the link one way and the code
+the other. The `claude` program keeps and renews the sign-in itself; texai
+never sees or stores the credential. A sign-in made this way is used in place
+of an `ANTHROPIC_API_KEY` or token the server was started with, until **Sign
+out** (offered only for a sign-in made from the page) gives that back.
+
 ### Using Codex instead
 
 texai can drive OpenAI's Codex instead of Claude. Its SDK is an optional extra,
@@ -1665,6 +1685,7 @@ turns, so they cost nothing to run.
 src/texai/
   cli.py          argparse, the first build, and uvicorn
   access.py       the address listened on, the names answered to, the access token
+  account.py      Claude's own sign-in: where it stands, and making a new one from the page
   workspaces.py   `texai serve`: the list of workspaces, and what may be made one
   hub.py          `texai serve`: one application per workspace, behind one door
   signin.py       the page that asks for the access token, once per device
@@ -1730,6 +1751,7 @@ src/texai/
     slides.js       the pencils on beamer slides, and where each block sits
     pick.js         Pick mode: a sentence, a paragraph, a block of a slide
     overview.js     every page, small, to find one and go to it
+    signin.js       the panel that signs Claude in: a link to open, a code to paste
     annotations.js  notes, intents and provenance marks on the page
     comments.js     the comment box and a note's thread
     paraguide.js    the paragraph bars in the margin

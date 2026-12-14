@@ -25,6 +25,7 @@ from fastapi.staticfiles import StaticFiles
 from . import __version__
 from .agent import AgentSession, AgentUnavailable
 from .access import MANIFEST_PATH, PUBLIC_PATHS, Access
+from .account import InvalidCode, SignInFailed, described, remember_made_here, the_account
 from .agent_tools import TOOLS_MOUNT, build_tools_server
 from .records import (
     RecordError,
@@ -70,6 +71,7 @@ from .models import (
     PickRequest,
     ProposalRequest,
     RetryRequest,
+    SignInCode,
     ProvenanceRequest,
     SelectRequest,
     SelectResponse,
@@ -611,6 +613,61 @@ def create_app(
         except AgentUnavailable as exc:
             raise _error(503, "agent_unavailable", str(exc)) from exc
         return {"ok": True, "turn": turn.as_dict()}
+
+    # ------------------------------------------------- the agent's sign-in
+    #
+    # Claude's runtime keeps its own sign-in, and it ends. These ask the
+    # runtime where it stands and make a new one from the page: a link to open,
+    # a code to bring back (see texai.account). One per server, whichever
+    # document asks.
+
+    def account():  # type: ignore[no-untyped-def]
+        if agent_kind != "claude":
+            raise _error(404, "no_account", "This agent has no sign-in to make from here.")
+        return the_account()
+
+    @app.get("/api/agent/account")
+    async def agent_account() -> dict[str, Any]:
+        """Where the sign-in stands, asked of the runtime now."""
+        one = account()
+        return described(one, await asyncio.to_thread(one.status))
+
+    @app.post("/api/agent/sign-in")
+    async def begin_sign_in() -> dict[str, Any]:
+        """Begin a sign-in: the address of the page to sign in at."""
+        try:
+            return await asyncio.to_thread(account().begin)
+        except SignInFailed as exc:
+            raise _error(409, "sign_in_failed", str(exc)) from exc
+
+    @app.post("/api/agent/sign-in/code")
+    async def finish_sign_in(payload: SignInCode) -> dict[str, Any]:
+        """Hand over the code the page gave; answers with where the sign-in then stands."""
+        one = account()
+        try:
+            status = await asyncio.to_thread(one.finish, payload.code)
+        except InvalidCode as exc:
+            raise _error(422, "code_not_taken", str(exc)) from exc
+        except SignInFailed as exc:
+            raise _error(409, "sign_in_failed", str(exc)) from exc
+        remember_made_here(True)
+        return described(one, status)
+
+    @app.delete("/api/agent/sign-in")
+    async def cancel_sign_in() -> dict[str, Any]:
+        await asyncio.to_thread(account().cancel)
+        return {"ok": True}
+
+    @app.post("/api/agent/sign-out")
+    async def sign_out() -> dict[str, Any]:
+        """End a sign-in made here, and go back to what the server was started with."""
+        one = account()
+        try:
+            status = await asyncio.to_thread(one.sign_out)
+        except SignInFailed as exc:
+            raise _error(409, "sign_in_failed", str(exc)) from exc
+        remember_made_here(False)
+        return described(one, status)
 
     @app.post("/api/interrupt")
     async def interrupt() -> dict[str, Any]:

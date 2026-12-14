@@ -134,6 +134,14 @@ class RetryRequest(BaseModel):
     alternatives: int | None = Field(default=None, ge=2, le=4)
 
 
+class SignInCode(BaseModel):
+    """The code the provider's sign-in page gave, as it was pasted."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    code: str = Field(min_length=1, max_length=2000)
+
+
 class ProposalRequest(BaseModel):
     """A ``%@propose`` choice in the source, and what to do with it: put
     version ``option`` in place, or with no option, dismiss the choice."""
