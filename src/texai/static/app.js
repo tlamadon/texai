@@ -13,6 +13,7 @@ import { SourceEditor } from './editor.js';
 import { QuickJump } from './jump.js';
 import { DocumentAsk } from './docask.js';
 import { PageOverview } from './overview.js';
+import { watchForUpdate } from './update.js';
 import { MarksLayer, narrowRects } from './marks.js';
 import { OutlinePanel } from './outline.js';
 import { ParagraphGuide } from './paraguide.js';
@@ -1062,39 +1063,8 @@ document.addEventListener('keydown', (event) => {
 
 /* ---------------- a newer texai ---------------- */
 
-// The server asks PyPI, at most twice a day; this only shows what it heard. An
-// arrow beside the name when there is a newer release, and the command that
-// fetches it on a click — texai does not update itself under a running paper.
-const UPDATE_POLL_MS = 6 * 3600 * 1000;
-let update = null;
-
-async function checkForUpdate() {
-  try {
-    update = await getJSON('api/update');
-  } catch {
-    return; // an older server, or none: nothing to show
-  }
-  const pill = document.getElementById('update-pill');
-  pill.hidden = !update.available;
-  if (update.available) {
-    pill.title = `texai ${update.latest} is out — you have ${update.current}. Click for how to update.`;
-  }
-}
-
-document.getElementById('update-pill').addEventListener('click', async () => {
-  if (!update?.available) return;
-  let copied = false;
-  try {
-    await navigator.clipboard.writeText(update.command);
-    copied = true;
-  } catch {
-    /* clipboard blocked: the command is in the toast to copy by hand */
-  }
-  showToast(
-    `texai ${update.latest} is out (you have ${update.current}).\n` +
-      `Stop texai, then run:  ${update.command}${copied ? '\n(copied)' : ''}`
-  );
-});
+// A newer texai: an arrow beside the name, and what a click does about it.
+watchForUpdate(document.getElementById('update-pill'));
 
 /* ---------------- boot ---------------- */
 
@@ -1158,8 +1128,6 @@ async function boot() {
 
   await poll();
   setInterval(poll, POLL_MS);
-  checkForUpdate();
-  setInterval(checkForUpdate, UPDATE_POLL_MS);
   chat.start().catch(() => showToast('Chat panel failed to start', { type: 'error' }));
   git.start().catch(() => {
     /* a project outside git simply has no pill */

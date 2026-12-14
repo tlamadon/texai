@@ -21,6 +21,8 @@ body.home { font-size: 14px; }
 .home-mark { flex: none; display: block; margin-right: -2px; }
 .home-base,
 .home-version { color: var(--muted); }
+.home-update { color: var(--ok); border-color: var(--ok); }
+.home-update[hidden] { display: none; }
 .home-base {
   min-width: 0;
   overflow: hidden;

@@ -121,6 +121,29 @@ the project you are standing in, which is what you want in a checkout of *this*
 repo (`uv sync` first) and not what you want anywhere else. The two demos are
 the `example/` and `example-slides/` directories of this repository.
 
+### On a Mac, as an application
+
+For someone who would rather not open a terminal, each release on GitHub has a
+disk image, `texai-X.dmg`. Open it, drag **texai** to Applications, and
+double-click it:
+
+- **The first time, macOS refuses.** The application is not signed with an
+  Apple Developer certificate, so it has to be allowed once: System Settings →
+  Privacy & Security → **Open Anyway**. After that it opens like any other.
+- **It asks where your LaTeX documents are**, once, and then opens texai's page
+  of workspaces in your browser (this is `texai serve` on that folder).
+- **It sits in the Dock while texai runs.** A click on it brings the page
+  back; Quit stops texai.
+- **Updating is a button.** When a newer texai is out, **Update** appears beside
+  the version on the page. One click restarts texai on the new release and the
+  page comes back by itself. If the new release will not start, the one you had
+  is started again.
+
+The application is small because it holds no texai: only `uv` and a launcher
+(`packaging/`), which fetch the release from PyPI on first start, so that first
+start needs the internet. TeX and Claude Code still have to be installed;
+`texai doctor` says what is missing, and Claude can be signed in from the page.
+
 ### Turning on the agent
 
 The Claude Agent SDK comes with texai, whichever way you run it. The one thing

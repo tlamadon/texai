@@ -33,7 +33,7 @@ from .synctex import synctex_data_file
 from .quick import QuickSession
 from .sessions import last_session
 from .timing import timings_path
-from .update import UpdateCheck
+from .update import Restart, UpdateCheck
 from .workspaces import WORKSPACES_FILENAME, Registry, WorkspaceError, config_dir, stored_token
 
 __all__ = [
@@ -456,21 +456,24 @@ def main(argv: list[str] | None = None) -> int:
     if args.agent == "claude" and not args.no_quick:
         quick = QuickSession(config, agent.bus, model=args.model, effort=args.effort)
     update_check = None if args.no_update_check else UpdateCheck(__version__)
+    restart = Restart()
     app = create_app(
         config,
         agent=agent,
         quick=quick,
         update_check=update_check,
+        restart=restart,
         keep_fresh=True,
         access=access,
     )
     server = _announcing_server(uvicorn, app, port, args.host)
+    restart.server = server
     server.run()
     # Uvicorn cancels whatever request was in flight on the way out, which can
     # print a traceback of its own. A last line makes it plain that the noise
     # above was the shutdown finishing rather than something going wrong.
-    note("stopped.")
-    return 0
+    note("stopping for the update." if restart.asked else "stopped.")
+    return restart.code()
 
 
 def _agent_settings(args: argparse.Namespace) -> str:
@@ -626,10 +629,12 @@ def serve(argv: list[str]) -> int:
 
     import uvicorn  # imported late so --help stays fast
 
+    restart = Restart()
     hub = Hub(
         registry,
         access,
         Settings(
+            restart=restart,
             agent=args.agent,
             model=args.model,
             effort=args.effort,
@@ -639,9 +644,10 @@ def serve(argv: list[str]) -> int:
         ),
     )
     server = _announcing_server(uvicorn, create_hub(hub), port, args.host)
+    restart.server = server
     server.run()
-    note("stopped.")
-    return 0
+    note("stopping for the update." if restart.asked else "stopped.")
+    return restart.code()
 
 
 def pending_work(app: Any) -> str:

@@ -106,6 +106,7 @@ jobs:
               "texai/static/folds.js",
               "texai/static/overview.js",
               "texai/static/signin.js",
+              "texai/static/update.js",
               "texai/static/home.html",
               "texai/static/home.js",
               "texai/static/home.css",
@@ -160,3 +161,76 @@ jobs:
 
       - name: Publish
         uses: pypa/gh-action-pypi-publish@release/v1
+
+  # The application for a Mac: a disk image attached to the GitHub release.
+  # It carries uv and a launcher, not texai itself (see packaging/), so it is
+  # built after the release is on PyPI, which is where the launcher fetches it
+  # from. A manual run builds it too, for the version already published, and
+  # keeps it as an artifact without touching any release.
+  dmg:
+    name: Mac application
+    needs: [build, publish]
+    if: >-
+      always() && needs.build.result == 'success' &&
+      (needs.publish.result == 'success' || needs.publish.result == 'skipped')
+    runs-on: macos-latest
+    permissions:
+      contents: write # to attach the disk image to the release
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Which version
+        id: version
+        run: |
+          version=$(sed -n 's/^__version__ = "\(.*\)"/\1/p' src/texai/__init__.py)
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      - name: Build the disk image
+        run: packaging/macos/build.sh "${{ steps.version.outputs.version }}" dist
+
+      # What is inside the image has to start the release it names: the same
+      # steps the application takes, without the Finder. PyPI can take a
+      # minute to list a release it has just been given, hence the patience.
+      - name: The application must start texai
+        env:
+          BROWSER: "true"
+        run: |
+          version="${{ steps.version.outputs.version }}"
+          hdiutil attach "dist/texai-$version.dmg" -mountpoint /tmp/texai-dmg -nobrowse
+          res=/tmp/texai-dmg/texai.app/Contents/Resources
+          test "$(cat "$res/version")" = "$version"
+          mkdir -p /tmp/texai-docs
+          for attempt in 1 2 3 4 5 6 7 8 9 10; do
+            /bin/sh "$res/launcher.sh" "$res/uv" /tmp/texai-state "$version" \
+              serve /tmp/texai-docs --port 8765 > /tmp/texai-launcher.log 2>&1 &
+            launcher=$!
+            for wait in $(seq 1 60); do
+              if curl -s --max-time 2 http://127.0.0.1:8765/api/workspaces | grep -q "\"version\":\"$version\""; then
+                echo "texai $version answered from the application's launcher"
+                kill "$launcher"
+                hdiutil detach /tmp/texai-dmg || true
+                exit 0
+              fi
+              kill -0 "$launcher" 2> /dev/null || break
+              sleep 2
+            done
+            kill "$launcher" 2> /dev/null || true
+            echo "attempt $attempt did not start:"; tail -n 5 /tmp/texai-launcher.log
+            sleep 30
+          done
+          exit 1
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dmg
+          path: dist/*.dmg
+
+      - name: Attach to the release
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="${GITHUB_REF_NAME}"
+          gh release view "$tag" > /dev/null 2>&1 ||
+            gh release create "$tag" --title "texai ${tag#v}" --generate-notes
+          gh release upload "$tag" dist/*.dmg --clobber

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from pathlib import Path
 
 import pytest
@@ -82,3 +83,60 @@ def test_the_api_reports_it_and_asks_nothing_when_switched_off(config):
     on = TestClient(create_app(config, update_check=check), base_url="http://127.0.0.1")
     answer = on.get("/api/update").json()
     assert (answer["available"], answer["latest"]) == (True, "0.3.0") and answer["command"]
+
+
+# ------------------------------------------------- updating under a launcher
+
+
+class _Server:
+    should_exit = False
+
+
+async def test_an_update_is_asked_of_the_launcher_and_the_server_stops(tmp_path, monkeypatch):
+    from texai.update import LAUNCHER_ENV, RESTART_CODE, Restart, apply_update
+
+    monkeypatch.setenv(LAUNCHER_ENV, str(tmp_path))
+    check = UpdateCheck("0.3.0", fetch=lambda: "0.3.1")
+    restart = Restart()
+    restart.server = _Server()
+    assert (await check.status())["canApply"] is True
+
+    done = await apply_update(check, restart, busy=lambda: False)
+
+    assert done == {"ok": True, "from": "0.3.0", "to": "0.3.1"}
+    assert (tmp_path / "want").read_text().strip() == "0.3.1"
+    # Once the answer has gone out: the launcher reads this status as "start it".
+    await asyncio.sleep(0.8)
+    assert restart.server.should_exit is True and restart.code() == RESTART_CODE
+
+
+@pytest.mark.parametrize(
+    ("latest", "busy", "launcher", "code"),
+    [
+        ("0.3.1", False, False, "no_launcher"),  # under uvx: the click says how instead
+        ("0.3.0", False, True, "up_to_date"),
+        ("0.3.1", True, True, "agent_busy"),
+    ],
+)
+async def test_an_update_that_cannot_be_made_says_why(
+    tmp_path, monkeypatch, latest, busy, launcher, code
+):
+    from texai.update import LAUNCHER_ENV, Restart, UpdateRefused, apply_update
+
+    if launcher:
+        monkeypatch.setenv(LAUNCHER_ENV, str(tmp_path))
+    else:
+        monkeypatch.delenv(LAUNCHER_ENV, raising=False)
+    restart = Restart()
+    with pytest.raises(UpdateRefused) as refused:
+        await apply_update(UpdateCheck("0.3.0", fetch=lambda: latest), restart, busy=lambda: busy)
+    assert refused.value.code == code
+    assert not (tmp_path / "want").exists() and restart.code() == 0
+
+
+def test_without_a_launcher_the_click_only_says_how(monkeypatch):
+    from texai.update import LAUNCHER_ENV
+
+    monkeypatch.delenv(LAUNCHER_ENV, raising=False)
+    status = asyncio.run(UpdateCheck("0.3.0", fetch=lambda: "0.3.1").status())
+    assert status["available"] is True and status["canApply"] is False

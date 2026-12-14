@@ -109,7 +109,7 @@ from .synctex import (
     run_synctex_edit,
 )
 from .quick import QuickSession
-from .update import UpdateCheck
+from .update import Restart, UpdateCheck, UpdateRefused, apply_update
 from .turns import OfferError, TurnBusy, TurnController
 from .words import locate as locate_word_detail
 
@@ -197,6 +197,7 @@ def create_app(
     message_writer: Callable[..., Any] = propose_message,
     quick: QuickSession | None = None,
     update_check: UpdateCheck | None = None,
+    restart: Restart | None = None,
     keep_fresh: bool = False,
     access: Access | None = None,
     guarded: bool = True,
@@ -701,6 +702,14 @@ def create_app(
         if update_check is None:
             return {"current": __version__, "latest": None, "available": False, "command": None}
         return await update_check.status()
+
+    @app.post("/api/update/apply")
+    async def apply_the_update() -> dict[str, Any]:
+        """Have the launcher start the newest release in this one's place."""
+        try:
+            return await apply_update(update_check, restart, lambda: controller.busy)
+        except UpdateRefused as exc:
+            raise _error(exc.status, exc.code, str(exc)) from exc
 
     @app.post("/api/agent/settings")
     async def set_agent_settings(request: AgentSettings) -> dict[str, Any]:

@@ -13,6 +13,7 @@
 
 import { getJSON, postJSON, sendJSON } from './api.js';
 import { showToast } from './toast.js';
+import { watchForUpdate } from './update.js';
 
 const POLL_MS = 4000;
 // Fewer than this and the eye finds one faster than typing does.
@@ -328,3 +329,6 @@ setInterval(() => {
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'visible') refresh();
 });
+
+// A newer texai: a button beside the version.
+watchForUpdate(document.getElementById('update-pill'));

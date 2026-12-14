@@ -57,7 +57,7 @@ from .signin import (
     signin_address,
     signin_page,
 )
-from .update import UpdateCheck
+from .update import Restart, UpdateCheck, UpdateRefused, apply_update
 from .workspaces import Registry, Workspace, WorkspaceError
 
 __all__ = ["WORKSPACE_PREFIX", "Hub", "Settings", "create_hub"]
@@ -78,6 +78,8 @@ class Settings:
     quick: bool = True
     synctex: str = "synctex"
     update_check: UpdateCheck | None = None
+    # How the server is stopped for its launcher to start a newer version.
+    restart: Restart | None = None
     # Rebuild a PDF that has fallen behind its sources, the first build included.
     keep_fresh: bool = True
 
@@ -207,6 +209,7 @@ class Hub:
             agent=agent,
             quick=quick,
             update_check=settings.update_check,
+            restart=settings.restart,
             keep_fresh=settings.keep_fresh,
             access=self.access,
             guarded=False,
@@ -465,6 +468,29 @@ def create_hub(hub: Hub) -> FastAPI:
             "signedIn": access.token is not None,
             "workspaces": [hub.describe(workspace) for workspace in registry.list()],
         }
+
+    @app.get("/api/update")
+    async def update() -> dict[str, Any]:
+        check = hub.settings.update_check
+        if check is None:
+            return {"current": __version__, "latest": None, "available": False, "command": ""}
+        return await check.status()
+
+    @app.post("/api/update/apply")
+    async def apply_the_update() -> JSONResponse:
+        """Have the launcher start the newest release in this one's place."""
+        try:
+            done = await apply_update(
+                hub.settings.update_check,
+                hub.settings.restart,
+                lambda: any(session.busy for session in hub._sessions.values()),
+            )
+        except UpdateRefused as exc:
+            return JSONResponse(
+                status_code=exc.status,
+                content={"detail": {"error": exc.code, "message": str(exc)}},
+            )
+        return JSONResponse(done)
 
     @app.get("/api/workspaces")
     async def list_workspaces() -> dict[str, Any]:
