@@ -47,6 +47,16 @@ export function watchForUpdate(pill) {
   }
 
   async function apply() {
+    // Inside the Mac application, updating is the application's: it fetches
+    // the release while texai goes on running, restarts it, and shows the page
+    // again. Nothing to confirm or wait for here.
+    const native = window.webkit?.messageHandlers?.texaiUpdate;
+    if (native) {
+      pill.disabled = true;
+      showToast(`Fetching texai ${update.latest}… it restarts by itself when ready.`);
+      native.postMessage({ version: update.latest });
+      return;
+    }
     const from = update.current;
     const to = update.latest;
     const sure = window.confirm(

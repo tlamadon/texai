@@ -17,13 +17,20 @@ let port = 8765
 let address = URL(string: "http://127.0.0.1:\(port)/")!
 
 final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate,
-  WKNavigationDelegate, WKUIDelegate, WKDownloadDelegate
+  WKNavigationDelegate, WKUIDelegate, WKDownloadDelegate, WKScriptMessageHandler
 {
   var window: NSWindow!
   var web: WKWebView!
   var launcher: Process?
   var stopping = false
   var loaded = false
+  var documents = ""
+  // An update under way: the release being moved to, and the one to go back
+  // to if it will not start.
+  var updatingTo: String?
+  var updatingFrom: String?
+  var restarting = false
+  var updateItem: NSMenuItem?
 
   lazy var resources: URL = Bundle.main.resourceURL!
   lazy var state: URL = {
@@ -39,13 +46,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate,
 
   func applicationDidFinishLaunching(_ notification: Notification) {
     buildMenu()
-    guard let documents = documentsFolder() else {
+    guard let folder = documentsFolder() else {
       NSApp.terminate(nil)
       return
     }
+    documents = folder
     buildWindow()
     startLauncher(documents: documents)
     waitForServer(since: Date())
+    // For a test with nobody at the keyboard: update without being asked.
+    if ProcessInfo.processInfo.environment["TEXAI_APP_UPDATE_NOW"] != nil {
+      DispatchQueue.main.asyncAfter(deadline: .now() + 20) { self.checkForUpdates(quiet: true) }
+    }
   }
 
   /// Where the documents are: asked once, and kept. texai opens only what is under it.
@@ -87,8 +99,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate,
       process.standardOutput = handle
       process.standardError = handle
     }
-    process.terminationHandler = { [weak self] _ in
-      DispatchQueue.main.async { self?.launcherEnded() }
+    process.terminationHandler = { [weak self] ended in
+      DispatchQueue.main.async { self?.launcherEnded(ended) }
     }
     do {
       try process.run()
@@ -99,8 +111,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate,
   }
 
   /// texai stopped by itself: say what it said last, and go too.
-  func launcherEnded() {
-    if stopping { return }
+  func launcherEnded(_ ended: Process) {
+    // One that was stopped to make way for another is not texai stopping.
+    if stopping || restarting || ended !== launcher { return }
+    if let failed = updatingTo, let previous = updatingFrom {
+      // The release just moved to would not start: back to the one that did.
+      updatingTo = nil
+      updatingFrom = nil
+      writeVersion(previous)
+      showStarting("texai \(failed) would not start. Going back to \(previous)…")
+      loaded = false
+      startLauncher(documents: documents)
+      waitForServer(since: Date())
+      let alert = NSAlert()
+      alert.alertStyle = .warning
+      alert.messageText = "The update did not work"
+      alert.informativeText = "texai \(failed) would not start, so \(previous) is running again."
+      alert.runModal()
+      return
+    }
     let said = (try? String(contentsOf: log, encoding: .utf8)) ?? ""
     let last = said.split(separator: "\n").suffix(12).joined(separator: "\n")
     fail("texai has stopped.\n\n\(last)")
@@ -128,6 +157,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate,
         guard let self = self, !self.stopping, !self.loaded else { return }
         if let http = response as? HTTPURLResponse, http.statusCode < 500 {
           self.loaded = true
+          // An update that got this far has started: there is nothing to go back from.
+          self.updatingTo = nil
+          self.updatingFrom = nil
+          self.window.title = "texai"
           self.web.load(URLRequest(url: address))
           return
         }
@@ -147,6 +180,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate,
   func buildWindow() {
     let configuration = WKWebViewConfiguration()
     configuration.websiteDataStore = .default()
+    // The page's own Update button asks here, so there is one way to update.
+    configuration.userContentController.add(self, name: "texaiUpdate")
     web = WKWebView(frame: .zero, configuration: configuration)
     web.navigationDelegate = self
     web.uiDelegate = self
@@ -167,14 +202,176 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate,
     window.makeKeyAndOrderFront(nil)
     NSApp.activate(ignoringOtherApps: true)
 
+    showStarting("The first start fetches texai, which can take a minute.")
+  }
+
+  /// The page shown while texai is not there to show its own.
+  func showStarting(_ detail: String, title: String = "Starting texai…") {
+    let safe = detail.replacingOccurrences(of: "<", with: "&lt;")
     web.loadHTMLString(
       """
       <!doctype html><meta charset="utf-8">
       <body style="margin:0;height:100vh;display:flex;align-items:center;justify-content:center;
         background:#1b1d21;color:#c9d1d9;font:15px -apple-system,sans-serif;text-align:center">
-      <div><div style="font-size:22px;margin-bottom:10px">Starting texai…</div>
-      <div style="color:#8b949e">The first start fetches texai, which can take a minute.</div></div>
+      <div><div style="font-size:22px;margin-bottom:10px">\(title)</div>
+      <div style="color:#8b949e">\(safe)</div></div>
       """, baseURL: nil)
+  }
+
+  // --------------------------------------------------------------- updating
+  //
+  // The release to run is a line in a file (see launcher.sh). Updating is:
+  // ask PyPI what the newest is, have uv fetch it while texai goes on running,
+  // then stop texai, change the line, and start it again. If the new release
+  // will not start, the line is put back and the old one started.
+
+  var versionFile: URL { state.appendingPathComponent("version") }
+
+  func currentVersion() -> String {
+    let kept = (try? String(contentsOf: versionFile, encoding: .utf8)) ?? ""
+    let bundled =
+      (try? String(contentsOf: resources.appendingPathComponent("version"), encoding: .utf8)) ?? ""
+    let version = kept.trimmingCharacters(in: .whitespacesAndNewlines)
+    return version.isEmpty ? bundled.trimmingCharacters(in: .whitespacesAndNewlines) : version
+  }
+
+  func writeVersion(_ version: String) {
+    try? (version + "\n").write(to: versionFile, atomically: true, encoding: .utf8)
+  }
+
+  /// "0.3.14" as numbers to compare; nil for anything that is not a plain release.
+  func parts(_ version: String) -> [Int]? {
+    let pieces = version.split(separator: ".").map { Int($0) }
+    return pieces.isEmpty || pieces.contains(where: { $0 == nil }) ? nil : pieces.map { $0! }
+  }
+
+  func isNewer(_ latest: String, than current: String) -> Bool {
+    guard let a = parts(latest), let b = parts(current) else { return false }
+    for i in 0..<max(a.count, b.count) {
+      let x = i < a.count ? a[i] : 0
+      let y = i < b.count ? b[i] : 0
+      if x != y { return x > y }
+    }
+    return false
+  }
+
+  @objc func checkForUpdatesFromMenu(_ sender: Any?) {
+    checkForUpdates(quiet: false)
+  }
+
+  /// Ask PyPI for the newest release. `quiet`: update without asking (a click
+  /// on the page's own Update button already said yes).
+  func checkForUpdates(quiet: Bool) {
+    if updatingTo != nil || restarting { return }
+    var request = URLRequest(url: URL(string: "https://pypi.org/pypi/texai/json")!)
+    request.timeoutInterval = 10
+    request.cachePolicy = .reloadIgnoringLocalCacheData
+    URLSession.shared.dataTask(with: request) { [weak self] data, _, _ in
+      var latest: String?
+      if let data = data,
+        let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+        let info = json["info"] as? [String: Any]
+      {
+        latest = info["version"] as? String
+      }
+      DispatchQueue.main.async {
+        guard let self = self else { return }
+        let current = self.currentVersion()
+        guard let latest = latest else {
+          if !quiet { self.say("texai could not reach PyPI to look for an update.") }
+          return
+        }
+        if !self.isNewer(latest, than: current) {
+          if !quiet { self.say("texai \(current) is the newest there is.") }
+          // A test waiting for a release PyPI has only just been given.
+          if ProcessInfo.processInfo.environment["TEXAI_APP_UPDATE_NOW"] != nil {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 30) { self.checkForUpdates(quiet: true) }
+          }
+          return
+        }
+        if !quiet {
+          let alert = NSAlert()
+          alert.messageText = "texai \(latest) is available"
+          alert.informativeText = "You have \(current). Updating restarts texai, which takes a moment."
+          alert.addButton(withTitle: "Update")
+          alert.addButton(withTitle: "Later")
+          if alert.runModal() != .alertFirstButtonReturn { return }
+        }
+        self.update(to: latest, from: current)
+      }
+    }.resume()
+  }
+
+  func say(_ message: String) {
+    let alert = NSAlert()
+    alert.messageText = "texai"
+    alert.informativeText = message
+    alert.runModal()
+  }
+
+  /// Fetch the release with uv while texai goes on running, then swap.
+  func update(to latest: String, from current: String) {
+    guard parts(latest) != nil else { return }
+    updatingTo = latest
+    updateItem?.isEnabled = false
+    window.title = "texai — fetching \(latest)…"
+    let fetch = Process()
+    fetch.executableURL = resources.appendingPathComponent("uv")
+    fetch.arguments = ["tool", "run", "--from", "texai==\(latest)", "texai", "--version"]
+    if let handle = try? FileHandle(forWritingTo: log) {
+      handle.seekToEndOfFile()
+      fetch.standardOutput = handle
+      fetch.standardError = handle
+    }
+    fetch.terminationHandler = { [weak self] done in
+      DispatchQueue.main.async {
+        guard let self = self else { return }
+        self.updateItem?.isEnabled = true
+        if done.terminationStatus != 0 {
+          self.updatingTo = nil
+          self.window.title = "texai"
+          self.say("texai \(latest) could not be fetched, so nothing was changed. See \(self.log.path).")
+          return
+        }
+        self.swap(to: latest, from: current)
+      }
+    }
+    do {
+      try fetch.run()
+    } catch {
+      updatingTo = nil
+      window.title = "texai"
+      say("The update could not be started: \(error.localizedDescription)")
+    }
+  }
+
+  /// Stop texai, name the new release, start it, and show its page again.
+  func swap(to latest: String, from current: String) {
+    updatingFrom = current
+    restarting = true
+    loaded = false
+    window.title = "texai — updating to \(latest)…"
+    showStarting("Restarting on \(latest).", title: "Updating texai…")
+    let old = launcher
+    DispatchQueue.global().async {
+      if let process = old, process.isRunning {
+        process.terminate()
+        process.waitUntilExit()
+      }
+      DispatchQueue.main.async {
+        self.writeVersion(latest)
+        self.restarting = false
+        self.startLauncher(documents: self.documents)
+        self.waitForServer(since: Date())
+      }
+    }
+  }
+
+  /// The page's own Update button, pressed inside this window.
+  func userContentController(
+    _ userContentController: WKUserContentController, didReceive message: WKScriptMessage
+  ) {
+    if message.name == "texaiUpdate" { checkForUpdates(quiet: true) }
   }
 
   /// Closing the window leaves texai running, as an agent may be at work:
@@ -214,6 +411,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate,
     appMenu.addItem(
       withTitle: "About texai", action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)),
       keyEquivalent: "")
+    let update = appMenu.addItem(
+      withTitle: "Check for Updates…", action: #selector(checkForUpdatesFromMenu(_:)),
+      keyEquivalent: "")
+    update.target = self
+    updateItem = update
     appMenu.addItem(.separator())
     appMenu.addItem(withTitle: "Hide texai", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
     appMenu.addItem(.separator())

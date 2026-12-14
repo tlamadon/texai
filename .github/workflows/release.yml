@@ -221,11 +221,13 @@ jobs:
           exit 1
 
       # The application itself, started as a person starts it: its window has
-      # to come up on texai's page, and Quit has to stop texai. A picture of
-      # the screen is kept, since nobody is there to look.
-      - name: The application must open its window on texai
+      # to come up on texai's page, it has to update itself from an older
+      # release to this one, and Quit has to stop texai. A picture of the
+      # screen is kept, since nobody is there to look.
+      - name: The application must open, update itself, and quit
         run: |
           version="${{ steps.version.outputs.version }}"
+          older=0.3.13
           # The check before this one may still be letting go of the port.
           for wait in $(seq 1 20); do
             curl -s --max-time 1 http://127.0.0.1:8765/ > /dev/null || break
@@ -235,30 +237,44 @@ jobs:
           hdiutil attach "dist/texai-$version.dmg" -mountpoint /tmp/texai-dmg -nobrowse
           cp -R /tmp/texai-dmg/texai.app /tmp/texai-app/
           hdiutil detach /tmp/texai-dmg || true
-          # The folder it would ask for, answered beforehand.
+          # The folder it would ask for, answered beforehand; and an older
+          # release to start on, as an installed copy would be.
           support="$HOME/Library/Application Support/texai"
           mkdir -p "$support" /tmp/texai-docs
           printf %s /tmp/texai-docs > "$support/folder"
+          printf '%s\n' "$older" > "$support/version"
+          running() {
+            curl -s --max-time 2 http://127.0.0.1:8765/api/workspaces | grep -q "\"version\":\"$1\""
+          }
+          # Told to update without being asked, as a click on Update would.
+          launchctl setenv TEXAI_APP_UPDATE_NOW 1
           open /tmp/texai-app/texai.app
-          ok=no
+          started=no
           for wait in $(seq 1 90); do
-            if curl -s --max-time 2 http://127.0.0.1:8765/api/workspaces | grep -q "\"version\":\"$version\""; then
-              ok=yes
-              break
-            fi
+            if running "$older"; then started=yes; break; fi
             sleep 2
           done
-          sleep 6
+          echo "started on $older: $started"
           mkdir -p shots
+          sleep 3
+          screencapture -x shots/texai-before-update.png || true
+          updated=no
+          for wait in $(seq 1 240); do
+            if running "$version"; then updated=yes; break; fi
+            sleep 2
+          done
+          echo "updated to $version: $updated"
+          sleep 6
           screencapture -x shots/texai-window.png || true
-          osascript -e 'tell application "System Events" to get name of every window of (first process whose name is "texai")' || true
+          launchctl unsetenv TEXAI_APP_UPDATE_NOW
           osascript -e 'tell application "texai" to quit' || true
           sleep 6
           if curl -s --max-time 2 http://127.0.0.1:8765/api/workspaces > /dev/null; then
             echo "texai is still answering after Quit"; exit 1
           fi
-          tail -n 20 "$support/texai.log" || true
-          [ "$ok" = yes ]
+          echo "--- the application's log"; tail -n 30 "$support/texai.log" || true
+          echo "version file: $(cat "$support/version")"
+          [ "$started" = yes ] && [ "$updated" = yes ]
 
       - uses: actions/upload-artifact@v4
         if: always()
