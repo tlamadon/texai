@@ -1501,8 +1501,15 @@ how many files are uncommitted, and how many commits are waiting to be pushed.
 Click it for the file list and three buttons. **Commit** asks the agent to read
 the diff and write a message, then shows it in an editable box — nothing is
 committed until you press Commit again, and you can rewrite the message first.
-**Pull** is `git pull --rebase`; **Push** publishes, setting an upstream if the
-branch has none and there is only one remote to mean.
+**Pull** is `git pull --rebase --autostash`: tracked edits are temporarily saved,
+upstream changes are brought in, and the edits are restored without requiring a
+commit first. Changes that merge cleanly stay uncommitted; previously staged
+edits may become unstaged. Untracked files stay in place, and Git refuses to
+overwrite them. If restoring the edits conflicts, the panel reports the conflict
+and Git keeps a copy in the stash (`git stash list`) for recovery. A conflict
+while replaying commits instead leaves the rebase in progress, with instructions
+to continue or abort it in a terminal. **Push** publishes, setting an upstream if
+the branch has none and there is only one remote to mean.
 
 **What a build leaves behind** (`.aux`, `.log`, `.bbl`, `.synctex.gz` and
 the rest) is not something to commit. When such files are among the
@@ -1520,14 +1527,15 @@ from the remote once a minute; when there is something new, a note says how
 many commits, and the pill carries a green `↓2` until they are pulled.
 Nothing is pulled for you: what arrives is yours to bring in, with **Pull**.
 
-Everything is scoped to `--root` with an explicit pathspec. If your paper is a
-subdirectory of a bigger repository, the panel says so, and a commit made here
-takes only files under the root — work you staged elsewhere in that repository
-stays staged and uncommitted.
+Status and commits are scoped to `--root` with an explicit pathspec. If your
+paper is a subdirectory of a bigger repository, the panel says so, and a commit
+made here takes only files under the root — work you staged elsewhere in that
+repository stays staged and uncommitted. Pull updates the whole branch; it
+refuses to run if tracked changes outside the project would also be autostashed.
 
-The refusals are as deliberate as the actions. A pull will not run over
-uncommitted work, a commit will not run over unresolved conflicts, and network
-operations run with prompting disabled: a repository that needs a password fails
+The refusals are as deliberate as the actions. Pull and commit will not run over
+unresolved conflicts, and network operations run with prompting disabled: a
+repository that needs a password fails
 in seconds with a message rather than hanging on a prompt in a terminal you
 cannot see. Opening the panel fetches (at most once a minute) so "behind" is a
 real number and not a stale one.
@@ -1904,7 +1912,7 @@ src/texai/
   merge.py        three-way merge, so an outside edit and an unsaved one both live
   complete.py     ghost-text completions in the editor, on demand
   macros.py       the paper's own macros, for math in the agent's replies
-  git.py          root-scoped status, commit, pull --rebase, push
+  git.py          root-scoped status, commit, pull --rebase --autostash, push
   commitmsg.py    the agent's one-shot commit message, with a fallback
 
   static/         vanilla two-panel UI + vendored PDF.js, CodeMirror and KaTeX

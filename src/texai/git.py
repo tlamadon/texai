@@ -1,9 +1,9 @@
 """Git for the project under review.
 
-Every operation is scoped to ``--root`` with an explicit pathspec, because the
-project root is often a subdirectory of a larger repository and texai's standing
-promise is that it touches nothing outside it. A commit made here cannot pick up
-your unrelated staged work elsewhere in the tree.
+Status and commits are scoped to ``--root`` with an explicit pathspec, because
+the project root is often a subdirectory of a larger repository. A commit made
+here cannot pick up your unrelated staged work elsewhere in the tree. Pulls
+update the whole branch, but refuse to autostash changes outside the root.
 
 Nothing runs through a shell, and network operations run with prompting turned
 off so a missing credential fails in seconds instead of hanging on a password
@@ -268,7 +268,8 @@ def _parse_entry(line: str, toplevel: Path, root: Path) -> GitFile | None:
     # Porcelain v2 field counts, path last:
     #   1 <XY> <sub> <mH> <mI> <mW> <hH> <hI> <path>
     #   2 <XY> <sub> <mH> <mI> <mW> <hH> <hI> <score> <path>\t<origPath>
-    fields = rest.split(" ", 8 if kind == "2" else 7)
+    # Unmerged entries have three index modes and hashes before the path.
+    fields = rest.split(" ", {"1": 7, "2": 8, "u": 9}[kind])
     if len(fields) < 2:
         return None
     xy = fields[0]
@@ -481,22 +482,43 @@ def commit(config: AppConfig, message: str) -> dict[str, Any]:
 
 
 def pull_rebase(config: AppConfig) -> dict[str, Any]:
-    """Bring in upstream work, replaying local commits on top."""
+    """Replay local commits on upstream, temporarily stashing tracked edits.
+
+    Git keeps the autostash if restoring it fails. That can happen even when
+    pull exits successfully, so check the index and stash before claiming
+    success. Untracked files stay in place, protected by git's usual checks.
+    """
     status = probe(config)
     if not status.repo:
         raise GitError(status.reason or "This project is not inside a git repository.")
+    if _rebase_in_progress(config):
+        raise GitError(
+            "A rebase is already in progress. Finish it in a terminal "
+            "(git rebase --continue) or abort it (git rebase --abort)."
+        )
+    if _has_conflicts(config):
+        raise GitError("Resolve the merge conflicts first — some files are still conflicted.")
     if not status.upstream:
         raise GitError(
             f"The branch {status.branch or 'HEAD'} has no upstream to pull from. "
             "Set one with: git push -u origin <branch>"
         )
-    if status.files:
-        raise GitError(
-            "Commit your changes first — a rebase cannot run with uncommitted work "
-            "in the way."
+    if status.scoped:
+        # Autostash is repository-wide, unlike our status and commit pathspecs.
+        # In particular, it must not unstage someone's work outside --root.
+        outside = _run(
+            config,
+            ["status", "--porcelain=v1", "--untracked-files=no", "--", ":/", ":(exclude)."],
+            check=True,
         )
+        if outside.stdout.strip():
+            raise GitError(
+                "There are uncommitted changes outside the project root. "
+                "Commit or stash those in a terminal before pulling here."
+            )
 
-    result = _run(config, ["pull", "--rebase"], timeout=NETWORK_TIMEOUT, network=True)
+    stash_before = _stash_head(config)
+    result = _run(config, ["pull", "--rebase", "--autostash"], timeout=NETWORK_TIMEOUT, network=True)
     if result.returncode != 0:
         # A conflicted rebase leaves the tree mid-operation; say so plainly.
         text = _message(result)
@@ -508,7 +530,20 @@ def pull_rebase(config: AppConfig) -> dict[str, Any]:
             )
         raise GitError(text)
 
-    return {"output": (result.stdout or result.stderr or "").strip()}
+    conflicted = _has_conflicts(config)
+    if conflicted or _stash_head(config) != stash_before:
+        text = (
+            "Upstream changes were pulled, but your uncommitted work could not "
+            "be restored cleanly. Git kept a copy in the stash (git stash list). "
+        )
+        if conflicted:
+            text += "Resolve the conflicts and stage the resolved files before continuing."
+        else:
+            text += "Review the saved changes in a terminal before continuing."
+        raise GitError(text)
+
+    # Stash restoration is reported on stderr, even when pull prints to stdout.
+    return {"output": "\n".join(part.strip() for part in (result.stdout, result.stderr) if part.strip())}
 
 
 def push(config: AppConfig) -> dict[str, Any]:
@@ -552,3 +587,13 @@ def _rebase_in_progress(config: AppConfig) -> bool:
         return False
     base = (config.root / git_dir).resolve()
     return (base / "rebase-merge").exists() or (base / "rebase-apply").exists()
+
+
+def _has_conflicts(config: AppConfig) -> bool:
+    # Include the whole repository, even when the project is a subdirectory.
+    return bool(_run(config, ["ls-files", "--unmerged", "--", ":/"], check=True).stdout)
+
+
+def _stash_head(config: AppConfig) -> str:
+    # A missing stash ref is ordinary, hence no check=True.
+    return _run(config, ["rev-parse", "--verify", "--quiet", "refs/stash"]).stdout.strip()

@@ -127,10 +127,10 @@ export class GitPanel {
     const canCommit = s.dirty > 0 && !s.conflicted && !this.busy;
     this.els.commit.disabled = !canCommit;
     this.els.commit.textContent = s.dirty ? `Commit ${s.dirty} file${s.dirty === 1 ? '' : 's'}…` : 'Nothing to commit';
-    this.els.pull.disabled = this.busy || !s.upstream;
+    this.els.pull.disabled = this.busy || !s.upstream || s.conflicted;
     this.els.pull.textContent = s.behind ? `Pull ${s.behind} ↓` : 'Pull';
     this.els.pull.title = s.upstream
-      ? `git pull --rebase (${s.upstream})`
+      ? `Pull from ${s.upstream}, temporarily saving and restoring uncommitted changes`
       : 'This branch has no upstream to pull from.';
     // What a build left beside the source: one press takes it out of the list.
     const left = s.byproducts || 0;
@@ -264,6 +264,8 @@ export class GitPanel {
         || 'LaTeX by-products left out of git');
     } catch (err) {
       this._setOutput(err.message || String(err), 'err');
+      // A failed pull may have changed HEAD or left conflicts in the index.
+      await this.refresh();
     } finally {
       this._setBusy(false);
       this._render();

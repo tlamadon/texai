@@ -248,6 +248,22 @@ def with_remote(config: AppConfig, workspace: Path, tmp_path: Path) -> Path:
     return remote
 
 
+@pytest.fixture()
+def peer(with_remote: Path, tmp_path: Path) -> Path:
+    other = tmp_path / "peer"
+    assert run("git", "clone", "-q", str(with_remote), str(other), cwd=tmp_path).returncode == 0
+    run("git", "config", "user.email", "other@example.com", cwd=other)
+    run("git", "config", "user.name", "Other", cwd=other)
+    run("git", "config", "commit.gpgsign", "false", cwd=other)
+    return other
+
+
+def publish(other: Path) -> None:
+    assert run("git", "add", "-A", cwd=other).returncode == 0
+    assert run("git", "commit", "-qm", "upstream work", cwd=other).returncode == 0
+    assert run("git", "push", "-q", "origin", "main", cwd=other).returncode == 0
+
+
 def test_push_publishes_and_clears_the_ahead_count(config: AppConfig, workspace: Path, with_remote):
     (workspace / "paper" / "main.tex").write_text("changed\n")
     G.commit(config, "A change worth pushing")
@@ -314,13 +330,192 @@ def test_pull_rebase_brings_in_upstream_work(config: AppConfig, workspace: Path,
     assert (workspace / "paper" / "mine.tex").exists()
 
 
-def test_pull_refuses_to_run_over_uncommitted_work(config: AppConfig, workspace: Path, with_remote):
-    (workspace / "paper" / "main.tex").write_text("work in progress\n")
+@pytest.mark.parametrize("staged", [False, True])
+@pytest.mark.parametrize("local_commit", [False, True])
+def test_pull_autostashes_tracked_work(config: AppConfig, workspace: Path, peer: Path, staged, local_commit):
+    (peer / "paper" / "theirs.tex").write_text("theirs\n")
+    publish(peer)
 
-    with pytest.raises(G.GitError, match="Commit your changes first"):
+    if local_commit:
+        (config.root / "mine.tex").write_text("mine\n")
+        G.commit(config, "my work")
+
+    # An older stash must survive unchanged, too.
+    (config.root / "main.tex").write_text("older stashed work\n")
+    assert run("git", "stash", "push", "-qm", "older work", cwd=workspace).returncode == 0
+    stashes = run("git", "stash", "list", "--format=%H", cwd=workspace).stdout
+
+    (config.root / "main.tex").write_text("work in progress\n")
+    pdf = b"%PDF-1.4\n\x00local build\n"
+    (config.root / "main.pdf").write_bytes(pdf)
+    if staged:
+        run("git", "add", "paper/main.tex", "paper/main.pdf", cwd=workspace)
+    (config.root / "draft.tex").write_text("untracked draft\n")
+
+    G.pull_rebase(config)
+
+    assert (config.root / "main.tex").read_text() == "work in progress\n"
+    assert (config.root / "main.pdf").read_bytes() == pdf
+    assert (config.root / "draft.tex").read_text() == "untracked draft\n"
+    assert (config.root / "theirs.tex").read_text() == "theirs\n"
+    assert run("git", "show", "HEAD:paper/main.tex", cwd=workspace).stdout == "\\documentclass{article}\n"
+    assert run("git", "stash", "list", "--format=%H", cwd=workspace).stdout == stashes
+    status = G.probe(config)
+    assert status.behind == 0 and status.ahead == int(local_commit)
+    assert not status.conflicted
+    assert {f.path for f in status.files} == {"main.tex", "main.pdf", "draft.tex"}
+
+
+def test_pull_merges_separate_edits_in_the_same_file(config: AppConfig, workspace: Path, peer: Path):
+    lines = [f"Paragraph {i}.\n" for i in range(20)]
+    (peer / "paper" / "main.tex").write_text("".join(lines))
+    publish(peer)
+    G.pull_rebase(config)
+
+    theirs = lines.copy()
+    theirs[1] = "Upstream edit.\n"
+    (peer / "paper" / "main.tex").write_text("".join(theirs))
+    publish(peer)
+
+    mine = lines.copy()
+    mine[18] = "Local edit.\n"
+    (config.root / "main.tex").write_text("".join(mine))
+
+    G.pull_rebase(config)
+
+    theirs[18] = mine[18]
+    assert (config.root / "main.tex").read_text() == "".join(theirs)
+    assert G.probe(config).dirty == 1
+    assert not run("git", "stash", "list", cwd=workspace).stdout
+
+
+@pytest.mark.parametrize("binary", [False, True])
+def test_pull_reports_autostash_conflicts_and_keeps_the_stash(config: AppConfig, workspace: Path, peer: Path, binary):
+    name = "main.pdf" if binary else "main.tex"
+    mine = b"%PDF\x00local build\n" if binary else b"local edit\n"
+    theirs = b"%PDF\x00upstream build\n" if binary else b"upstream edit\n"
+    (peer / "paper" / name).write_bytes(theirs)
+    publish(peer)
+    (config.root / name).write_bytes(mine)
+
+    # Git exits zero here even though the final stash application conflicts.
+    with pytest.raises(G.GitError, match="could not be restored cleanly.*git stash list"):
         G.pull_rebase(config)
 
+    status = G.probe(config)
+    assert status.behind == 0
+    assert status.conflicted
+    assert [(f.path, f.state) for f in status.files] == [(name, "conflicted")]
+    assert not G._rebase_in_progress(config)
+    saved = subprocess.run(
+        ["git", "show", f"stash@{{0}}:paper/{name}"], cwd=workspace, capture_output=True, check=True
+    )
+    assert saved.stdout == mine
+    if not binary:
+        text = (config.root / name).read_text()
+        assert "local edit" in text and "upstream edit" in text
+    with pytest.raises(G.GitError, match="Resolve the merge conflicts first"):
+        G.pull_rebase(config)
+
+
+def test_pull_rebase_conflict_can_be_aborted_with_local_edits_restored(config: AppConfig, workspace: Path, peer: Path):
+    (peer / "paper" / "main.tex").write_text("upstream edit\n")
+    publish(peer)
+    (config.root / "main.tex").write_text("committed local edit\n")
+    G.commit(config, "conflicting work")
+    head = run("git", "rev-parse", "HEAD", cwd=workspace).stdout
+    pdf = b"%PDF\x00work in progress\n"
+    (config.root / "main.pdf").write_bytes(pdf)
+
+    with pytest.raises(G.GitError, match="rebase stopped on a conflict"):
+        G.pull_rebase(config)
+
+    assert G._rebase_in_progress(config)
+    assert G.probe(config).conflicted
+    with pytest.raises(G.GitError, match="rebase is already in progress"):
+        G.pull_rebase(config)
+    assert run("git", "rebase", "--abort", cwd=workspace).returncode == 0
+    assert run("git", "rev-parse", "HEAD", cwd=workspace).stdout == head
+    assert (config.root / "main.tex").read_text() == "committed local edit\n"
+    assert (config.root / "main.pdf").read_bytes() == pdf
+
+
+def test_pull_protects_untracked_files_that_upstream_would_overwrite(config: AppConfig, workspace: Path, peer: Path):
+    (peer / "paper" / "new.tex").write_text("upstream file\n")
+    publish(peer)
+    (config.root / "new.tex").write_text("untracked local file\n")
+    (config.root / "main.tex").write_text("work in progress\n")
+    head = run("git", "rev-parse", "HEAD", cwd=workspace).stdout
+
+    with pytest.raises(G.GitError, match="untracked working tree files would be overwritten"):
+        G.pull_rebase(config)
+
+    assert (config.root / "new.tex").read_text() == "untracked local file\n"
     assert (workspace / "paper" / "main.tex").read_text() == "work in progress\n"
+    assert run("git", "rev-parse", "HEAD", cwd=workspace).stdout == head
+
+
+@pytest.mark.parametrize("staged", [False, True])
+def test_pull_does_not_autostash_work_outside_the_root(config: AppConfig, workspace: Path, peer: Path, staged):
+    (peer / "paper" / "theirs.tex").write_text("theirs\n")
+    publish(peer)
+    (workspace / "elsewhere" / "notes.txt").write_text("outside edit\n")
+    if staged:
+        run("git", "add", "elsewhere/notes.txt", cwd=workspace)
+    (config.root / "main.tex").write_text("inside edit\n")
+    before = run("git", "status", "--porcelain", cwd=workspace).stdout
+    head = run("git", "rev-parse", "HEAD", cwd=workspace).stdout
+
+    with pytest.raises(G.GitError, match="outside the project root"):
+        G.pull_rebase(config)
+
+    assert run("git", "status", "--porcelain", cwd=workspace).stdout == before
+    assert run("git", "rev-parse", "HEAD", cwd=workspace).stdout == head
+    assert (workspace / "elsewhere" / "notes.txt").read_text() == "outside edit\n"
+    assert (config.root / "main.tex").read_text() == "inside edit\n"
+    assert not run("git", "stash", "list", cwd=workspace).stdout
+
+
+def test_pull_fetch_failure_preserves_local_edits(config: AppConfig, workspace: Path, with_remote: Path, tmp_path: Path):
+    run("git", "remote", "set-url", "origin", str(tmp_path / "missing.git"), cwd=workspace)
+    (config.root / "main.tex").write_text("work in progress\n")
+
+    with pytest.raises(G.GitError):
+        G.pull_rebase(config)
+
+    assert (config.root / "main.tex").read_text() == "work in progress\n"
+    assert not run("git", "stash", "list", cwd=workspace).stdout
+
+
+@pytest.mark.parametrize("conflict", [False, True])
+def test_pull_api_reports_restoration_conflicts(workspace: Path, peer: Path, conflict):
+    from fastapi.testclient import TestClient
+
+    from texai.server import create_app
+
+    # An Overleaf clone normally uses the repository itself as the project root.
+    config = AppConfig.create(workspace, workspace / "paper" / "main.pdf")
+    name = "main.tex" if conflict else "theirs.tex"
+    (peer / "paper" / name).write_text("upstream edit\n")
+    publish(peer)
+    (workspace / "paper" / "main.tex").write_text("local edit\n")
+    client = TestClient(create_app(config), base_url="http://127.0.0.1")
+
+    response = client.post("/api/git/pull", json={})
+
+    if conflict:
+        assert response.status_code == 409
+        error = response.json()["detail"]
+        assert error["error"] == "git_failed"
+        assert "git stash list" in error["message"]
+    else:
+        assert response.status_code == 200
+        assert response.json()["ok"] is True
+        assert (workspace / "paper" / "main.tex").read_text() == "local edit\n"
+    status = client.get("/api/git/status").json()
+    assert status["behind"] == 0
+    assert status["conflicted"] is conflict
+    assert "paper/main.tex" in {f["path"] for f in status["files"]}
 
 
 def test_pull_without_an_upstream_says_so(config: AppConfig):
