@@ -43,6 +43,19 @@ cp -R example-slides "$SCRATCH/papers/talk"
 printf '\\documentclass{article}\n\\begin{document}\nA note.\n\\end{document}\n' \
   > "$SCRATCH/papers/drafts/note/note.tex"
 
+# And a project as a revision leaves it: several documents with long names in
+# one directory, and more of them in the one below.
+mkdir -p "$SCRATCH/papers/crowded/more"
+for name in December_14_JMdraft_vs_revision1 December_14_JMdraft_vs_revision2 \
+  LLMR_revision_vs_reports model_bargaining_no-volume_long_appendix_version; do
+  printf '\\documentclass{article}\n\\begin{document}\nx\n\\end{document}\n' \
+    > "$SCRATCH/papers/crowded/$name.tex"
+done
+for n in 1 2 3 4 5 6 7 8; do
+  printf '\\documentclass{article}\n\\begin{document}\nx\n\\end{document}\n' \
+    > "$SCRATCH/papers/crowded/more/response_to_the_referee_number_$n.tex"
+done
+
 cleanup() {
   [ -n "${CHROME_PID:-}" ] && kill "$CHROME_PID" 2> /dev/null && wait "$CHROME_PID" 2> /dev/null
   [ -n "${SERVER_PID:-}" ] && kill "$SERVER_PID" 2> /dev/null && wait "$SERVER_PID" 2> /dev/null

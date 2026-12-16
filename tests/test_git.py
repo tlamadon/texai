@@ -412,3 +412,45 @@ def test_a_push_to_the_remote_is_noticed_once(tmp_path: Path):
     init_repo(alone)
     (alone / "main.pdf").write_bytes(b"%PDF-1.4\n")
     assert G.RemoteWatch(AppConfig.create(alone, alone / "main.pdf")).check() is None
+
+
+# ------------------------------------------------- what a build leaves behind
+
+
+def test_by_products_are_counted_and_then_left_out(workspace: Path, config: AppConfig):
+    paper = workspace / "paper"
+    for name in ("main.aux", "main.log", "main.synctex.gz", "main.fdb_latexmk", "sections/a.aux"):
+        (paper / name).write_text("x")
+    (paper / "figure.pdf").write_bytes(b"%PDF-1.4\n")  # a figure: not a by-product
+    (paper / "notes.tex").write_text("new\n")
+    (workspace / "elsewhere" / "run.log").write_text("not the paper's\n")
+
+    before = G.probe(config)
+    assert before.byproducts == 5 and before.dirty == 7
+
+    done = G.ignore_byproducts(config.root)
+    assert done["added"] == len(G.BYPRODUCTS)
+    after = G.probe(config)
+    assert after.byproducts == 0
+    assert sorted(f.path for f in after.files) == ["figure.pdf", "notes.tex"]
+
+    # In this clone only: no file added to the project, and only under the
+    # paper, which is a part of a bigger repository.
+    assert not (paper / ".gitignore").exists() and not (workspace / ".gitignore").exists()
+    exclude = (workspace / ".git" / "info" / "exclude").read_text()
+    assert "/paper/**/*.aux" in exclude and G.EXCLUDE_HEADING in exclude
+    status = run("git", "status", "--porcelain", "--untracked-files=all", cwd=workspace).stdout
+    assert "elsewhere/run.log" in status and ".aux" not in status
+    # Asked twice, written once.
+    assert G.ignore_byproducts(config.root)["added"] == 0
+    assert (workspace / ".git" / "info" / "exclude").read_text() == exclude
+
+
+def test_a_tracked_file_stays_tracked_whatever_its_name(workspace: Path, config: AppConfig):
+    paper = workspace / "paper"
+    (paper / "main.bbl").write_text("for the journal\n")
+    run("git", "add", "paper/main.bbl", cwd=workspace)
+    run("git", "commit", "-qm", "the bbl, on purpose", cwd=workspace)
+    G.ignore_byproducts(config.root)
+    (paper / "main.bbl").write_text("changed\n")
+    assert [f.path for f in G.probe(config).files if f.path == "main.bbl"] == ["main.bbl"]

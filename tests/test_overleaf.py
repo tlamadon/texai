@@ -118,6 +118,14 @@ def test_cloning_keeps_the_token_out_of_the_project(base: Path, tmp_path: Path, 
     ).stdout
     assert "username=git" in filled and f"password={token}" in filled
 
+    # What building it here will write is left out of git, the PDF too, and
+    # by nothing added to the project: Overleaf keeps neither.
+    for name in ("main.aux", "main.log", "main.synctex.gz", "main.pdf"):
+        (folder / name).write_text("x")
+    (folder / "figure.pdf").write_text("x")
+    assert git("status", "--porcelain", cwd=folder).split() == ["??", "figure.pdf"]
+    assert not (folder / ".gitignore").exists()
+
     # The second project needs no token; the same name twice is refused.
     again = overleaf.clone(base, PROJECT, "Other", directory=config, address=str(project))
     assert again == base / "Other"

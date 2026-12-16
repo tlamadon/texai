@@ -30,7 +30,8 @@ import shutil
 import subprocess
 from pathlib import Path
 
-from .git import NON_INTERACTIVE
+from .discover import documents_in
+from .git import NON_INTERACTIVE, GitError, ignore_byproducts
 from .workspaces import WorkspaceError, config_dir
 
 __all__ = ["GIT_HOST", "clone", "has_token", "project_id", "folder_name"]
@@ -155,6 +156,20 @@ def _refusal(stderr: str, project: str, had_token: bool) -> WorkspaceError:
     )
 
 
+def _keep_builds_out(folder: Path) -> None:
+    """What building it here writes stays here. Overleaf builds for itself and
+    keeps neither the by-products nor the PDF in the project; without this the
+    first commit made here would push a dozen of them to every co-author."""
+    pdfs: list[str] = []
+    for directory in {folder, *(tex.parent for tex in folder.rglob("*.tex") if ".git" not in tex.parts)}:
+        for document in documents_in(directory):
+            pdfs.append(document.with_suffix(".pdf").relative_to(folder).as_posix())
+    try:
+        ignore_byproducts(folder, also=tuple(sorted(pdfs)))
+    except GitError:
+        pass  # the clone is good all the same
+
+
 def clone(
     base: Path,
     given: str,
@@ -213,4 +228,5 @@ def clone(
     for value in ("", _helper(store)):
         _git(["config", "--add", f"{scope}.helper", value], cwd=target, timeout=20)
     _git(["config", f"{scope}.username", "git"], cwd=target, timeout=20)
+    _keep_builds_out(target)
     return target

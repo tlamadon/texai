@@ -240,18 +240,45 @@ async function make(path, document_) {
   }
 }
 
-// What can be made of a directory: a button for each document in it, or word
-// that it is a workspace already.
-function offers(dir) {
+// What can be made of a directory: a button for its document, or word that it
+// is a workspace already. A directory with several documents lists them under
+// its name, one to a line: side by side, a handful of long names pushed the
+// directory's own name off the row and the list off the side of the dialog.
+const DOCUMENTS_SHOWN = 5;
+
+function makeButton(dir, name, several) {
+  return el('button', { type: 'button', class: several ? 'make doc' : 'make primary',
+    'data-document': name,
+    title: `Make a workspace of ${dir.path ? `${dir.path}/` : ''}${name}`,
+    onclick: () => make(dir.path, several ? name : null) },
+    several ? el('span', { class: 'doc-name' }, name) : `Open ${name}`,
+    several ? el('span', { class: 'doc-open', 'aria-hidden': 'true' }, 'Open') : null);
+}
+
+// `all`: every document, for the directory one is in; under a directory seen
+// from above, the first few and the way in to the rest.
+function offers(dir, { all = false } = {}) {
   if (dir.workspace) {
     return [el('span', { class: 'already' }, 'a workspace: ',
       el('a', { href: address(dir.workspace) }, 'open it'))];
   }
-  return dir.documents.map((name) =>
-    el('button', { type: 'button', class: 'make primary', 'data-document': name,
-      title: `Make a workspace of ${dir.path ? `${dir.path}/` : ''}${name}`,
-      onclick: () => make(dir.path, dir.documents.length > 1 ? name : null) },
-      dir.documents.length > 1 ? name : `Open ${name}`));
+  const names = dir.documents;
+  if (names.length <= 1) return names.map((name) => makeButton(dir, name, false));
+  const shown = all ? names : names.slice(0, DOCUMENTS_SHOWN);
+  const rest = names.length - shown.length;
+  return [el('div', { class: 'picker-docs' },
+    ...shown.map((name) => makeButton(dir, name, true)),
+    rest > 0
+      ? el('button', { type: 'button', class: 'more', onclick: () => browse(dir.path) },
+          `…and ${rest} more: look in ${dir.name}`)
+      : null)];
+}
+
+// A row of the picker: the directory, and what it offers.
+function pickerRow(dir, lead, { here = false } = {}) {
+  const several = !dir.workspace && dir.documents.length > 1;
+  return el('li', { class: `picker-row${here ? ' here' : ''}${several ? ' several' : ''}` },
+    lead, ...offers(dir, { all: here }));
 }
 
 function crumbs(listing) {
@@ -280,16 +307,18 @@ async function browse(path) {
   els.pickerBase.textContent = listing.base;
 
   const rows = [];
-  const here = offers(listing);
-  if (here.length) {
-    rows.push(el('li', { class: 'picker-row here' },
-      el('button', { type: 'button', class: 'dir', disabled: true }, 'this directory'), ...here));
+  if (listing.workspace || listing.documents.length) {
+    rows.push(pickerRow(listing,
+      el('button', { type: 'button', class: 'dir', disabled: true },
+        listing.documents.length > 1 && !listing.workspace
+          ? `this directory: ${listing.documents.length} documents`
+          : 'this directory'),
+      { here: true }));
   }
   for (const dir of listing.dirs) {
-    rows.push(el('li', { class: 'picker-row' },
+    rows.push(pickerRow(dir,
       el('button', { type: 'button', class: 'dir', title: `Look in ${dir.path}`,
-        onclick: () => browse(dir.path) }, dir.name),
-      ...offers(dir)));
+        onclick: () => browse(dir.path) }, dir.name)));
   }
   if (listing.more) {
     rows.push(el('li', { class: 'picker-note' }, `…and ${listing.more} more not shown.`));

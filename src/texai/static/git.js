@@ -30,6 +30,7 @@ export class GitPanel {
       cancel: document.getElementById('git-cancel'),
       pull: document.getElementById('git-pull'),
       push: document.getElementById('git-push'),
+      ignore: document.getElementById('git-ignore'),
       output: document.getElementById('git-output'),
     };
 
@@ -48,6 +49,7 @@ export class GitPanel {
     this.els.cancel.addEventListener('click', () => this._closeCompose());
     this.els.pull.addEventListener('click', () => this.run('pull', 'Pulling…'));
     this.els.push.addEventListener('click', () => this.run('push', 'Pushing…'));
+    this.els.ignore.addEventListener('click', () => this.run('ignore-byproducts', 'Telling git…'));
 
     // Click-away and Escape, but never while a git command is in flight.
     document.addEventListener('click', (event) => {
@@ -130,6 +132,13 @@ export class GitPanel {
     this.els.pull.title = s.upstream
       ? `git pull --rebase (${s.upstream})`
       : 'This branch has no upstream to pull from.';
+    // What a build left beside the source: one press takes it out of the list.
+    const left = s.byproducts || 0;
+    this.els.ignore.hidden = left === 0;
+    this.els.ignore.disabled = this.busy;
+    this.els.ignore.textContent =
+      `${left} of these ${left === 1 ? 'is a LaTeX by-product' : 'are LaTeX by-products'} ` +
+      '(.aux, .log, …). Leave them out of git';
     this.els.push.disabled = this.busy || s.ahead === 0;
     this.els.push.textContent = s.ahead ? `Push ${s.ahead} ↑` : 'Push';
     this.els.push.title = s.upstream
@@ -251,7 +260,8 @@ export class GitPanel {
       this.status = result.status;
       const text = (result.output || '').trim();
       this._setOutput(text || 'Done.', 'ok');
-      showToast(action === 'pull' ? 'Pulled and rebased' : 'Pushed');
+      showToast({ pull: 'Pulled and rebased', push: 'Pushed' }[action]
+        || 'LaTeX by-products left out of git');
     } catch (err) {
       this._setOutput(err.message || String(err), 'err');
     } finally {
@@ -265,7 +275,7 @@ export class GitPanel {
   _setBusy(busy, label = '') {
     this.busy = busy;
     this.els.panel.classList.toggle('busy', busy);
-    for (const button of [this.els.commit, this.els.pull, this.els.push, this.els.confirm]) {
+    for (const button of [this.els.commit, this.els.pull, this.els.push, this.els.confirm, this.els.ignore]) {
       button.disabled = busy;
     }
     if (busy && label) this._setOutput(label, 'busy');

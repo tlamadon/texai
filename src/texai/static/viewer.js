@@ -10,8 +10,13 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = new URL(
 ).href;
 
 const MAX_DPR = 2;
-const RENDER_MARGIN_PX = 600; // render this far outside the viewport
+const RENDER_MARGIN_PX = 1000; // render this far outside the viewport
 const DISCARD_MARGIN_PX = 3000; // free canvases beyond this
+// Every page keeps a small picture of itself, stretched over the sheet until
+// the real one is painted: a page scrolled to quickly, or after a zoom, shows
+// its text soft and then sharp, where it showed white and then text.
+const STANDIN_WIDTH_PX = 260; // a third of a megabyte a page
+const STANDIN_MAX_PAGES = 400; // beyond this they would cost more than they give
 const MIN_SCALE = 0.25;
 const MAX_SCALE = 5;
 const ZOOM_STEPS = [0.5, 0.67, 0.8, 1, 1.25, 1.5, 1.75, 2, 2.5, 3, 4];
@@ -65,28 +70,118 @@ export class PdfViewer {
     return this.doc ? this.doc.numPages : 0;
   }
 
-  /** Load (or reload) a PDF from `url`, replacing whatever is displayed. */
-  async load(url) {
+  /**
+   * Load (or reload) a PDF from `url`, replacing whatever is displayed.
+   *
+   * A rebuild replaces the document under someone who is reading it, so the
+   * new one is made ready out of sight and put in place in one step: the
+   * pages that will be in view are painted before they are shown, at the
+   * place `state` names (see getViewState), and what is drawn over the old
+   * pages rides across until it is drawn again. Emptying the viewer first,
+   * then filling it, showed as a blink: grey, then white pages, then text.
+   */
+  async load(url, { state = null } = {}) {
+    const token = (this._loading = (this._loading || 0) + 1);
     const doc = await pdfjsLib.getDocument({ url, isEvalSupported: false }).promise;
-    const previous = this.doc;
-    // Stop work on the outgoing document before dropping its elements.
-    for (const entry of this.pages) this._resetPage(entry);
-    this.doc = doc;
-    this.pages = [];
-    this.viewerEl.replaceChildren();
-
-    for (let num = 1; num <= doc.numPages; num += 1) {
-      const page = await doc.getPage(num);
-      const el = document.createElement('div');
-      el.className = 'page';
-      el.dataset.pageNumber = String(num);
-      this.viewerEl.append(el);
-      this.pages.push({ num, page, el, viewport: null, rendered: false, task: null, textLayer: null });
+    const loaded = await Promise.all(
+      Array.from({ length: doc.numPages }, (_, index) => doc.getPage(index + 1))
+    );
+    if (token !== this._loading) {
+      // A newer build arrived while this one was being read: that one is shown.
+      doc.destroy().catch(() => {});
+      return;
     }
 
+    const fresh = loaded.map((page, index) => {
+      const el = document.createElement('div');
+      el.className = 'page';
+      el.dataset.pageNumber = String(index + 1);
+      return { num: index + 1, page, el, viewport: null, rendered: false, task: null, textLayer: null, standin: null };
+    });
+    if (state) {
+      this.fitWidth = state.fitWidth;
+      if (!state.fitWidth) this.scale = clamp(state.scale, MIN_SCALE, MAX_SCALE);
+    }
+    if (this.fitWidth) this._computeFitScale(fresh[0]);
+    for (const entry of fresh) this._sizePage(entry);
+
+    // Painted while still out of sight: the page being read, and the ones
+    // either side that share the window with it.
+    const at = clamp(state?.page ?? 1, 1, Math.max(1, fresh.length));
+    const ahead = fresh.slice(Math.max(0, at - 2), at + 2);
+    await Promise.all(ahead.map((entry) => this._paintPage(entry).catch(() => false)));
+    if (token !== this._loading) {
+      for (const entry of fresh) entry.task?.cancel();
+      doc.destroy().catch(() => {});
+      return;
+    }
+
+    // From here to the end nothing is awaited, so the browser draws the old
+    // document or the new one, and nothing in between.
+    const previous = this.doc;
+    const outgoing = this.pages;
+    for (const old of outgoing) {
+      old.task?.cancel();
+      old.textLayer?.cancel?.();
+      const heir = fresh[old.num - 1];
+      if (!heir) continue;
+      if (old.standin && !heir.standin) {
+        // Yesterday's picture of the same page, until today's is made.
+        heir.standin = old.standin;
+        heir.el.prepend(old.standin);
+      }
+      for (const child of [...old.el.children]) {
+        // The page itself is the new one's; everything laid over it is kept.
+        if (child.tagName === 'CANVAS' || child.matches('.textLayer, .linkLayer')) continue;
+        heir.el.append(child);
+      }
+    }
+    this.doc = doc;
+    this.pages = fresh;
+    this.viewerEl.replaceChildren(...fresh.map((entry) => entry.el));
+    if (state) {
+      this.scrollToPage(state.page, state.offsetRatio);
+      this.container.scrollLeft = state.scrollLeft ?? 0;
+    } else {
+      this._renderVisible();
+    }
+    for (const entry of ahead) if (entry.rendered) this._dressPage(entry);
+    this._updateCurrentPage();
+    this.onRender(null);
     if (previous) previous.destroy().catch(() => {});
-    if (this.fitWidth) this._computeFitScale();
-    this._applyScale();
+    this._makeStandins(token).catch(() => {});
+  }
+
+  /** The small picture of each page, nearest the reader first, one at a time
+      and between other work: nothing waits for them. */
+  async _makeStandins(token) {
+    if (this.pages.length > STANDIN_MAX_PAGES) return;
+    const pages = this.pages;
+    const order = [...pages].sort(
+      (a, b) => Math.abs(a.num - this.currentPage) - Math.abs(b.num - this.currentPage)
+    );
+    for (const entry of order) {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      if (token !== this._loading || this.pages !== pages) return;
+      const unscaled = entry.page.getViewport({ scale: 1 });
+      const viewport = entry.page.getViewport({ scale: STANDIN_WIDTH_PX / unscaled.width });
+      const canvas = document.createElement('canvas');
+      canvas.className = 'page-standin';
+      canvas.width = Math.floor(viewport.width);
+      canvas.height = Math.floor(viewport.height);
+      try {
+        await entry.page.render({
+          canvasContext: canvas.getContext('2d', { alpha: false }),
+          viewport,
+        }).promise;
+      } catch {
+        continue;
+      }
+      if (token !== this._loading || this.pages !== pages) return;
+      entry.standin?.remove();
+      entry.standin = canvas;
+      entry.el.prepend(canvas);
+    }
   }
 
   /* ---------------- zoom ---------------- */
@@ -119,26 +214,29 @@ export class PdfViewer {
     this.scrollToPage(state.page, state.offsetRatio);
   }
 
-  _computeFitScale() {
-    const first = this.pages[0];
+  _computeFitScale(first = this.pages[0]) {
     if (!first) return;
     const unscaled = first.page.getViewport({ scale: 1 });
     const available = this.container.clientWidth - 48;
     this.scale = clamp(available / unscaled.width, MIN_SCALE, MAX_SCALE);
   }
 
+  _sizePage(entry) {
+    entry.viewport = entry.page.getViewport({ scale: this.scale });
+    const { style } = entry.el;
+    style.width = `${Math.floor(entry.viewport.width)}px`;
+    style.height = `${Math.floor(entry.viewport.height)}px`;
+    // pdf.js sizes text-layer spans from these custom properties.
+    style.setProperty('--scale-factor', String(this.scale));
+    style.setProperty('--total-scale-factor', String(this.scale));
+    style.setProperty('--scale-round-x', '1px');
+    style.setProperty('--scale-round-y', '1px');
+  }
+
   _applyScale() {
     for (const entry of this.pages) {
-      entry.viewport = entry.page.getViewport({ scale: this.scale });
       this._resetPage(entry);
-      const { style } = entry.el;
-      style.width = `${Math.floor(entry.viewport.width)}px`;
-      style.height = `${Math.floor(entry.viewport.height)}px`;
-      // pdf.js sizes text-layer spans from these custom properties.
-      style.setProperty('--scale-factor', String(this.scale));
-      style.setProperty('--total-scale-factor', String(this.scale));
-      style.setProperty('--scale-round-x', '1px');
-      style.setProperty('--scale-round-y', '1px');
+      this._sizePage(entry);
     }
     this._renderVisible();
     this._updateCurrentPage();
@@ -154,25 +252,38 @@ export class PdfViewer {
     entry.textLayer = null;
     entry.rendered = false;
     entry.el.replaceChildren();
+    // The sheet is bare again, but for its small picture.
+    if (entry.standin) entry.el.append(entry.standin);
   }
 
   _renderVisible() {
     const bounds = this.container.getBoundingClientRect();
+    const wanted = [];
     for (const entry of this.pages) {
       const rect = entry.el.getBoundingClientRect();
       const distance = Math.max(bounds.top - rect.bottom, rect.top - bounds.bottom);
       if (distance < RENDER_MARGIN_PX) {
-        this._renderPage(entry);
+        wanted.push([distance, entry]);
+      } else if (entry.task && !entry.rendered) {
+        // Passed on the way somewhere else, as when the scrollbar is dragged:
+        // its painting would only hold up the page that is being looked at.
+        entry.task.cancel();
       } else if (entry.rendered && distance > DISCARD_MARGIN_PX) {
         this._resetPage(entry);
       }
     }
+    // The page in the window first, then its neighbours.
+    wanted.sort((a, b) => a[0] - b[0]);
+    for (const [, entry] of wanted) this._renderPage(entry, { arriving: true });
   }
 
-  async _renderPage(entry) {
-    // A page still loading has no size yet: a scroll during load() reaches it
-    // before _applyScale() does.
-    if (entry.rendered || entry.task || !entry.viewport) return;
+  async _renderPage(entry, { arriving = false } = {}) {
+    if (await this._paintPage(entry, { arriving })) this._dressPage(entry);
+  }
+
+  /** The page's picture, on a canvas in its element. Whether it was drawn now. */
+  async _paintPage(entry, { arriving = false } = {}) {
+    if (entry.rendered || entry.task || !entry.viewport) return false;
     const { viewport } = entry;
     const dpr = Math.min(window.devicePixelRatio || 1, MAX_DPR);
 
@@ -181,7 +292,10 @@ export class PdfViewer {
     canvas.height = Math.floor(viewport.height * dpr);
     canvas.style.width = `${Math.floor(viewport.width)}px`;
     canvas.style.height = `${Math.floor(viewport.height)}px`;
-    entry.el.append(canvas);
+    // Not on the page yet. A canvas without transparency starts out black and
+    // is painted piece by piece: shown from the start, a page scrolled to
+    // quickly flashed dark and then filled in. It is put there once whole,
+    // and the page stays the white sheet it is until then.
 
     const task = entry.page.render({
       canvasContext: canvas.getContext('2d', { alpha: false }),
@@ -193,12 +307,23 @@ export class PdfViewer {
       await task.promise;
     } catch (err) {
       if (err?.name !== 'RenderingCancelledException') throw err;
-      return;
+      return false;
     } finally {
       if (entry.task === task) entry.task = null;
     }
     entry.rendered = true;
+    // Scrolled to before it was ready: it comes up, where it would have popped.
+    if (arriving && entry.el.isConnected) canvas.classList.add('arriving');
+    // Over its small picture, under everything drawn on the page.
+    if (entry.standin?.parentNode === entry.el) entry.standin.after(canvas);
+    else entry.el.prepend(canvas);
+    return true;
+  }
 
+  /** What goes over the picture once it is on the page: its text, its links,
+      and whatever the rest of the application draws there. */
+  _dressPage(entry) {
+    const { viewport } = entry;
     const textDiv = document.createElement('div');
     textDiv.className = 'textLayer';
     entry.el.append(textDiv);

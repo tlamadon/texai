@@ -250,6 +250,8 @@ body.home { font-size: 14px; }
   margin: 8px 0 0;
   padding: 0;
   overflow-y: auto;
+  /* Down and never sideways: a long name is cut short, not scrolled to. */
+  overflow-x: hidden;
   list-style: none;
 }
 .picker-row {
@@ -276,6 +278,43 @@ body.home { font-size: 14px; }
 .picker-row .make { flex: none; max-width: 55%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .picker-row .already { flex: none; color: var(--muted); }
 .picker-row .already a { color: var(--accent); }
+/* Several documents in one directory: under its name, one to a line. */
+.picker-row.several { flex-wrap: wrap; row-gap: 0; }
+.picker-row.several .dir { flex: 1 1 100%; }
+.picker-docs {
+  flex: 1 1 100%;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  margin: 0 0 4px 22px;
+  border-left: 1px solid var(--panel-border);
+}
+.picker-docs .doc,
+.picker-docs .more {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  max-width: none;
+  padding: 5px 8px 5px 12px;
+  text-align: left;
+  background: transparent;
+  border-color: transparent;
+  border-radius: 0 5px 5px 0;
+}
+.picker-docs .doc-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.picker-docs .doc-open { flex: none; color: var(--accent); font-size: 12px; opacity: 0.55; }
+.picker-docs .doc:hover,
+.picker-docs .doc:focus-visible { background: #363c45; }
+.picker-docs .doc:hover .doc-open,
+.picker-docs .doc:focus-visible .doc-open { opacity: 1; }
+.picker-docs .more { color: var(--muted); font-size: 12px; }
+.picker-docs .more:hover { color: var(--fg); background: #363c45; }
 .picker-note { padding: 14px 8px; color: var(--muted); }
 
 /* ---------------- one from Overleaf ---------------- */
@@ -319,4 +358,7 @@ body.home { font-size: 14px; }
   .card-actions button { padding: 6px 10px; font-size: 13px; }
   .picker-row .dir { padding: 10px 8px; }
   .picker-row .make { padding: 8px 12px; }
+  /* No hover to say what a press does: the word stays. */
+  .picker-docs .doc { padding: 9px 8px 9px 12px; }
+  .picker-docs .doc-open { opacity: 1; }
 }

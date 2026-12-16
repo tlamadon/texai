@@ -307,6 +307,9 @@ button.update-pill:hover:not(:disabled) { background: rgba(63, 185, 80, 0.15); }
   min-height: 0;
   min-width: 0;
   overflow: auto;
+  /* Room for the scrollbar whether it is there or not: the page is fitted to
+     this width, and must not come out narrower once the document is in. */
+  scrollbar-gutter: stable;
   padding: 16px 0 48px;
   position: relative; /* the in-place editor is placed against it */
 }
@@ -325,7 +328,24 @@ button.update-pill:hover:not(:disabled) { background: rgba(63, 185, 80, 0.15); }
   box-shadow: 0 2px 10px rgba(0, 0, 0, 0.5);
 }
 
-.page canvas { display: block; }
+.page canvas { display: block; position: relative; }
+/* The small picture of a page, stretched over the sheet until the real one is
+   painted over it (see STANDIN_WIDTH_PX in viewer.js). */
+.page canvas.page-standin {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+/* A page painted after it was scrolled to: a short rise from the white sheet. */
+.page canvas.arriving { animation: page-arriving 110ms ease-out; }
+@keyframes page-arriving {
+  from { opacity: 0; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .page canvas.arriving { animation: none; }
+}
 .page .textLayer { z-index: 2; }
 
 /* Paragraph rhythm guide: a coloured rule down the margin of each paragraph,
@@ -2362,6 +2382,21 @@ button.icon.on { color: var(--accent); border-color: var(--accent); }
 
 .git-buttons { display: flex; align-items: center; gap: 6px; }
 .git-buttons .spacer { flex: 1; }
+
+/* Offered when a build's by-products are among what is uncommitted. */
+.git-ignore {
+  display: block;
+  width: 100%;
+  margin-top: 8px;
+  padding: 5px 8px;
+  font-size: 12px;
+  text-align: left;
+  color: var(--muted);
+  background: transparent;
+  border: 1px dashed var(--panel-border);
+}
+.git-ignore:hover:not(:disabled) { color: var(--fg); border-color: var(--accent); }
+.git-ignore[hidden] { display: none; }
 
 .git-output {
   font-size: 11px;

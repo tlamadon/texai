@@ -175,6 +175,57 @@ check('a directory with a document offers to open it',
   top.makes.includes('Open main.tex') && top.makes.includes('Open talk.tex'), JSON.stringify(top.makes));
 await cdp.shot('02-picker');
 
+/* ---------------- a directory with many documents ---------------- */
+
+// Side by side, a few long names pushed the directory's name off its row and
+// the list off the side of the dialog. They go under it, one to a line.
+const measure = `(() => {
+  const list = document.getElementById('picker-list');
+  const box = list.getBoundingClientRect();
+  const rows = [...list.querySelectorAll('.picker-row')].map((row) => ({
+    dir: row.querySelector('.dir').textContent,
+    dirWidth: Math.round(row.querySelector('.dir').getBoundingClientRect().width),
+    docs: [...row.querySelectorAll('.make')].map((b) => b.textContent),
+    more: row.querySelector('.more')?.textContent || '',
+    inside: [...row.querySelectorAll('button')].every((b) => {
+      const r = b.getBoundingClientRect();
+      return r.left >= box.left - 1 && r.right <= box.right + 1;
+    }),
+    oneToALine: new Set([...row.querySelectorAll('.doc')].map((b) => Math.round(b.getBoundingClientRect().top))).size
+      === row.querySelectorAll('.doc').length,
+  }));
+  return { rows, sideways: list.scrollWidth > list.clientWidth + 1, width: Math.round(box.width) };
+})()`;
+const above = await cdp.json(measure);
+const crowdedAbove = above.rows.find((r) => r.dir === 'crowded');
+console.log('crowded, from above:', crowdedAbove, 'sideways:', above.sideways);
+check('several documents in a directory are listed under its name, one to a line',
+  crowdedAbove.docs.length === 4 && crowdedAbove.oneToALine
+    && crowdedAbove.docs.every((d) => d.endsWith('.texOpen')), JSON.stringify(crowdedAbove));
+check('the directory keeps its name, and nothing runs off the side',
+  crowdedAbove.dirWidth > above.width * 0.8 && crowdedAbove.inside && !above.sideways
+    && above.rows.every((r) => r.inside), JSON.stringify({ w: crowdedAbove.dirWidth, of: above.width }));
+await cdp.shot('02a-crowded-above');
+
+await cdp.eval(`[...document.querySelectorAll('#picker-list .dir')].find(b => b.textContent === 'crowded').click()`);
+await cdp.until(`[...document.querySelectorAll('#picker-crumbs button')].some(b => b.textContent === 'crowded')`);
+const within = await cdp.json(measure);
+console.log('crowded, inside:', JSON.stringify(within.rows.map((r) => [r.dir, r.docs.length, r.more])));
+const hereRow = within.rows[0];
+const moreRow = within.rows.find((r) => r.dir === 'more');
+check('the directory one is in shows every document it holds',
+  hereRow.dir === 'this directory: 4 documents' && hereRow.docs.length === 4 && hereRow.oneToALine,
+  JSON.stringify(hereRow));
+check('one below shows the first few, and the way in to the rest',
+  moreRow.docs.length === 5 && moreRow.more.includes('3 more') && !within.sideways
+    && within.rows.every((r) => r.inside), JSON.stringify(moreRow));
+await cdp.shot('02b-crowded-inside');
+await cdp.eval(`document.querySelector('#picker-list .more').click()`);
+const all = await cdp.until(`document.querySelectorAll('#picker-list .picker-row.here .doc').length === 8`);
+check('and going in shows them all', all);
+await cdp.eval(`document.querySelector('#picker-crumbs button').click()`);
+await cdp.until(`[...document.querySelectorAll('#picker-list .dir')].some(b => b.textContent === 'wage-paper')`);
+
 // Down into a directory that only holds another.
 await cdp.eval(`[...document.querySelectorAll('#picker-list .dir')].find(b => b.textContent === 'drafts').click()`);
 await cdp.until(`[...document.querySelectorAll('#picker-crumbs button')].some(b => b.textContent === 'drafts')`);

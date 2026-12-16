@@ -54,6 +54,7 @@ from .events import EventBus, sse_stream
 from .freshness import POLL_SECONDS, Freshness
 from .git import GitError
 from .git import commit as git_commit
+from .git import ignore_byproducts as git_ignore_byproducts
 from .git import FETCH_INTERVAL, RemoteWatch, fetch_remote
 from .git import probe as git_probe
 from .git import pull_rebase as git_pull_rebase
@@ -974,6 +975,11 @@ def create_app(
     @app.post("/api/git/commit")
     async def git_commit_route(payload: CommitRequest) -> dict[str, Any]:
         return await _git_action(lambda: git_commit(config, payload.message), "commit")
+
+    @app.post("/api/git/ignore-byproducts")
+    async def git_ignore_route() -> dict[str, Any]:
+        """Leave what a LaTeX build writes out of git, in this clone only."""
+        return await _git_action(lambda: git_ignore_byproducts(config.root), "ignore")
 
     @app.post("/api/git/pull")
     async def git_pull_route() -> dict[str, Any]:

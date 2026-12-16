@@ -12,6 +12,7 @@ prompt no one can see.
 
 from __future__ import annotations
 
+import fnmatch
 import os
 import subprocess
 import time
@@ -28,6 +29,8 @@ __all__ = [
     "probe",
     "fetch_remote",
     "RemoteWatch",
+    "BYPRODUCTS",
+    "ignore_byproducts",
     "scoped_diff",
     "commit",
     "pull_rebase",
@@ -61,6 +64,24 @@ _STATE_NAMES = {
     "C": "copied",
     "T": "typechange",
 }
+
+
+# What a LaTeX build leaves beside the source, by name: never wanted in a
+# commit, and with latexmk at work a dozen of them for every document. Only
+# what TeX and its helpers write; a PDF is not here, since a figure is one.
+BYPRODUCTS = (
+    "*.aux", "*.bbl", "*.bcf", "*.blg", "*.fdb_latexmk", "*.fls", "*.log", "*.out",
+    "*.synctex.gz", "*.synctex(busy)", "*.synctex", "*.toc", "*.lof", "*.lot",
+    "*.nav", "*.snm", "*.vrb", "*.run.xml", "*-blx.bib", "*.idx", "*.ind", "*.ilg",
+    "*.glo", "*.gls", "*.glg", "*.acn", "*.acr", "*.alg", "*.brf", "*.dvi", "*.xdv",
+    "*.loa", "*.lol", "*.thm", "*.tdo", "*.auxlock",
+)  # fmt: skip
+EXCLUDE_HEADING = "# LaTeX by-products (texai)"
+
+
+def _is_byproduct(path: str) -> bool:
+    name = path.rsplit("/", 1)[-1]
+    return any(fnmatch.fnmatchcase(name, pattern) for pattern in BYPRODUCTS)
 
 
 class GitError(RuntimeError):
@@ -98,6 +119,11 @@ class GitStatus:
         return len(self.files)
 
     @property
+    def byproducts(self) -> int:
+        """Untracked files that a LaTeX build left: offered to be ignored."""
+        return sum(1 for f in self.files if f.state == "untracked" and _is_byproduct(f.path))
+
+    @property
     def conflicted(self) -> bool:
         return any(f.state == "conflicted" for f in self.files)
 
@@ -114,6 +140,7 @@ class GitStatus:
             "behind": self.behind,
             "dirty": self.dirty,
             "conflicted": self.conflicted,
+            "byproducts": self.byproducts,
             "truncated": self.truncated,
             "files": [f.as_dict() for f in self.files[:MAX_LISTED_FILES]],
         }
@@ -295,6 +322,54 @@ def fetch_remote(config: AppConfig, *, force: bool = False) -> bool:
         config, ["fetch", "--quiet"], timeout=FETCH_TIMEOUT, network=True
     )
     return result.returncode == 0
+
+
+def ignore_byproducts(root: Path, also: tuple[str, ...] = ()) -> dict[str, Any]:
+    """Have git leave LaTeX's by-products under ``root`` alone, in this clone.
+
+    Written to the clone's own ``.git/info/exclude`` and not to a
+    ``.gitignore``: that would be a file added to the project, pushed to every
+    co-author and, with Overleaf, shown in their file list. This changes what
+    git offers here and nothing anyone else sees. Files already tracked stay
+    tracked, whatever their name. ``also`` is more patterns, from the root.
+    """
+    root = root.resolve()
+
+    def ask(*args: str) -> str:
+        try:
+            result = subprocess.run(  # noqa: S603 - argv list, shell=False
+                ["git", *args], cwd=root, capture_output=True, text=True,
+                timeout=LOCAL_TIMEOUT, shell=False,
+            )
+        except (FileNotFoundError, subprocess.TimeoutExpired) as exc:
+            raise GitError("git is not installed, or did not answer.") from exc
+        if result.returncode != 0:
+            raise GitError(_message(result))
+        return result.stdout.strip()
+
+    toplevel = Path(ask("rev-parse", "--show-toplevel")).resolve()
+    exclude = Path(ask("rev-parse", "--git-path", "info/exclude"))
+    exclude = exclude if exclude.is_absolute() else root / exclude
+    # A project that is part of a bigger repository: only what is under it.
+    inside = root.relative_to(toplevel).as_posix() if root != toplevel else ""
+    under = f"/{inside}/**/" if inside else ""
+    wanted = [f"{under}{pattern}" for pattern in BYPRODUCTS]
+    wanted += [f"/{inside}/{extra.lstrip('/')}" if inside else f"/{extra.lstrip('/')}" for extra in also]
+
+    try:
+        text = exclude.read_text(encoding="utf-8")
+    except OSError:
+        text = ""
+    present = {line.strip() for line in text.splitlines()}
+    new = [pattern for pattern in wanted if pattern not in present]
+    if new:
+        lines = [] if EXCLUDE_HEADING in present else [EXCLUDE_HEADING]
+        exclude.parent.mkdir(parents=True, exist_ok=True)
+        with exclude.open("a", encoding="utf-8") as handle:
+            if text and not text.endswith("\n"):
+                handle.write("\n")
+            handle.write("\n".join([*lines, *new]) + "\n")
+    return {"added": len(new), "output": "LaTeX by-products are left out of git here."}
 
 
 class RemoteWatch:

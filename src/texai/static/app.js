@@ -639,8 +639,8 @@ async function loadPdf(version, { preserveView = false } = {}) {
   const state = preserveView ? viewer.getViewState() : null;
   // The version tag busts both the browser cache and any stale worker copy.
   const url = `api/pdf?v=${encodeURIComponent(version ?? 'initial')}`;
-  await viewer.load(url);
-  if (state) viewer.applyViewState(state);
+  // Put in place where the reader is, in one step: see Viewer.load.
+  await viewer.load(url, { state });
   pdfVersion = version;
   els.download.href = url;
   showEmpty('');

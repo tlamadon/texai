@@ -1504,6 +1504,16 @@ committed until you press Commit again, and you can rewrite the message first.
 **Pull** is `git pull --rebase`; **Push** publishes, setting an upstream if the
 branch has none and there is only one remote to mean.
 
+**What a build leaves behind** (`.aux`, `.log`, `.bbl`, `.synctex.gz` and
+the rest) is not something to commit. When such files are among the
+uncommitted ones, the panel says how many and offers to leave them out of
+git. One press writes the patterns to this clone's `.git/info/exclude`: no
+`.gitignore` is added to the project, so nothing changes for a co-author or
+in Overleaf's file list, and no file is deleted. A file that is already
+tracked stays tracked, and a PDF is never counted, since a figure is one.
+A project cloned with **From Overleaf** is set up this way from the start,
+with the PDFs of its documents left out as well: Overleaf builds its own.
+
 **When the remote gets ahead**, the page says so by itself: a co-author
 pushed, or someone typed in Overleaf. While a page is open, texai fetches
 from the remote once a minute; when there is something new, a note says how
@@ -1577,8 +1587,10 @@ is a second card, not a second terminal and a second port, and two can be open
 in two tabs with the agent at work in both.
 
 - **New workspace** walks the directory the server was started on. A
-  directory holding a document offers to open it (one button for each, where
-  there are several), and that makes the workspace and goes to it. Only what
+  directory holding a document offers to open it, and that makes the
+  workspace and goes to it. Where a directory holds several, they are listed
+  under its name, one to a line: all of them for the directory you are in,
+  the first five for one below, with the way in to the rest. Only what
   is under that directory can be made one: the page may be reached from
   another machine, and must not be a way to point the agent at any directory
   you can read.
