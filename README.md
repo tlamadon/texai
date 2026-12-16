@@ -51,7 +51,7 @@ back marked on the page for you to accept or reject.
 - **Slides too.** A beamer deck opens like a paper. Each slide's title, bullets
   and paragraphs can be pointed at, sent to the agent, commented on and edited
   in place.
-- **Know how far you have drifted from git.** The toolbar carries the branch,
+- **Know how far you have drifted from git.** The bar at the top of the window carries the branch,
   how many files are uncommitted, and how many commits you are ahead or behind
   the remote — scoped to your project, even when it is a subdirectory of a
   larger repository.
@@ -247,8 +247,8 @@ out** (offered only for a sign-in made from the page) gives that back.
 Finding what backs a claim usually means looking for a paper. With your leave
 Claude can **search the web**, **read a page** it finds, and **download a
 paper's PDF** into `papers/` under its bib key, ready for `read_paper` and
-`add_source`. The setting is at the bottom of the model menu under the chat
-box, per project:
+`add_source`. The setting is in **Settings** (the sliders at the right of the window's bar),
+per project:
 
 - **Ask me first** (the default). The request appears in the chat, saying
   what would leave the machine: the words searched for, the page's address,
@@ -270,8 +270,8 @@ project.
 
 The agent has no shell, but it can be given git, and only git: to say what a
 co-author changed last week or who wrote a line, and, when you ask, to commit
-in two commits, undo a merge or put a file back. The setting is in the model
-menu under the chat box, per project, beside the one for the web:
+in two commits, undo a merge or put a file back. The setting is in
+**Settings**, per project, beside the one for the web:
 
 - **Ask me first** (the default). Reading the repository (`status`, `log`,
   `diff`, `show`, `blame`) is never asked for: it is what you can see
@@ -325,6 +325,39 @@ Either way the agent SDK comes with it. The one piece neither can install is the
 (`pip install "texai[agent]"` still works. The extra is empty now that the SDK
 is a plain dependency, and is kept only so the 0.1.0 install line does not
 break.)
+
+## The window
+
+One bar runs the width of the window and is about the project: its name, where
+it stands with git, how much of it is on screen, and **Settings**. Under it,
+each pane has a bar of its own for what acts on it: the page's has the side
+panel, the pages, the zoom, ✦, **Pick**, **Pending** and **View**; the
+conversation's has its tabs and which conversation it is.
+
+- **How much is on screen** is one menu, from the least to the most: **Page**
+  alone; **Page and chat**; **Page and source**; and **All three**, with the
+  source and the chat side by side (in a window wide enough for it). The
+  button says which one the window is in, and what you choose is how it opens
+  next time. **Cmd/Ctrl-\\** puts what is beside the page away and brings it
+  back.
+- **Settings** holds everything that is set once, in one place: the model and
+  effort; what the agent may do (the web, git); whether its changes are
+  accepted as they land; how the page and the source follow each other;
+  keeping in step with the remote; and what the project is built with. The
+  **View** menu is left with what is drawn over the page, and the button
+  under the message box with the model.
+- **The side panel** (`≡` on the page's bar) starts with **what is waiting for
+  you**, where there is anything: a question the agent has asked, its changes
+  to accept or reject, a choice between versions of a passage, new commits to
+  pull, files in conflict. Each row takes you to it, and the button carries
+  the count while the panel is shut. Under that are the document's contents,
+  and its files, which open in the source.
+- **The ring beside the message box** says how full the agent's context is,
+  once a reply has said: grey, amber past 60%, red past 85%. A press gives the
+  figures and offers to **compact** the conversation: the agent puts what it
+  holds into a summary, so later replies have room and cost less. What is
+  written in the chat is untouched. It takes about a minute, and is a request
+  to the model like any other.
 
 ## The loop
 
@@ -885,7 +918,7 @@ so a slow answer cannot scroll you back to where you were two clicks ago.
 ### Scrolling together
 
 Clicking is exact but deliberate: you ask, once, per passage. Reading with both
-panes open means asking over and over, so **Sync scroll** in the View menu ties
+panes open means asking over and over, so **Sync scroll with source** in Settings ties
 them together instead. Scroll the page and the source arrives at whatever is on
 screen; scroll the source and the page follows. Off by default, and remembered
 between sessions.
@@ -972,9 +1005,9 @@ what the box was opened on, so the agent editing elsewhere in the same file
 costs you nothing. If the Source tab holds unsaved edits to the same file, save
 or revert those first.
 
-With editing on the page, the chat and the source can be put away: the panel
-button at the right of the toolbar (or **Cmd/Ctrl-\\**) hides them and gives the
-page the whole window. Alt-clicking into the source or attaching a passage
+With editing on the page, the chat and the source can be put away: **Page** in
+the layout menu on the window's bar (or **Cmd/Ctrl-\\**) hides them and gives
+the page the whole window. Alt-clicking into the source or attaching a passage
 brings the panel back. The coloured paragraph bars in the margin, which pair a
 block of the source with what it produced, matter only beside the source, so
 they are off until **Paragraph guides** in the View menu switches them on; your
@@ -1517,7 +1550,7 @@ Not there yet on slides:
 
 ### Committing
 
-If the project is in a git repository, the toolbar carries a pill: the branch,
+If the project is in a git repository, the window's bar carries a pill: the branch,
 how many files are uncommitted, and how many commits are waiting to be pushed.
 
 ```
@@ -1561,7 +1594,7 @@ version is lost:
 
 **Keeping in step with the remote.** With a co-author in Overleaf, pressing
 Pull every time the page says there is something new gets old. **Keep in
-step**, at the bottom of the panel, has texai do it, per project:
+step**, in Settings under *Git*, has texai do it, per project:
 
 - **Pull what is new, by itself.** While a page is open texai looks at the
   remote twice a minute, and pulls what it finds, the way the button does:
@@ -1666,7 +1699,7 @@ It opens on a page of **workspaces**. A workspace is what one `texai main.tex`
 was: a directory, its document, how it is built, and its own conversation with
 the agent. Each is a card, the one worked in latest first; open one and it is
 the page this README describes, at an address of its own (`/w/<name>/`), with
-a house at the left of the toolbar to go back to the list. So a second paper
+a house at the left of the window's bar to go back to the list. So a second paper
 is a second card, not a second terminal and a second port, and two can be open
 in two tabs with the agent at work in both.
 
@@ -2020,6 +2053,8 @@ src/texai/
     history.js      the back/forward list of places
     sessions.js     the conversation menu
     settings.js     the model and effort picker
+    waiting.js      what is waiting for the author, in one list in the side panel
+    context.js      the ring that says how full the agent's context is
     git.js          the git panel
     markdown.js     the agent's replies, rendered, with the paper's math
     speech.js       dictation into any of the boxes, where the browser has it

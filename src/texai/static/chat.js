@@ -11,6 +11,7 @@ import { markChosen, markKept, renderOffer } from './options.js';
 import { ProgressBar, progressLabels } from './progress.js';
 import { SessionMenu, pastConversation } from './sessions.js';
 import { AgentSettingsMenu } from './settings.js';
+import { ContextRing } from './context.js';
 import { AgentSignIn, describeAccount } from './signin.js';
 import { showToast } from './toast.js';
 import { stopDictation } from './speech.js';
@@ -60,6 +61,7 @@ export class ChatPanel {
       peekPane: document.getElementById('peek'),
     };
     this.settings = new AgentSettingsMenu();
+    this.context = new ContextRing(document.getElementById('context'));
     this.sessions = new SessionMenu();
     this.sessions.onCopyResume = (command) => this.copyResumeCommand(command);
 
@@ -104,11 +106,28 @@ export class ChatPanel {
     });
   }
 
+  /** Whether the source is on screen: its tab, or its own column. */
+  get sourceShown() {
+    return this.trio || this.view === 'source';
+  }
+
+  /**
+   * The source in a column of its own beside the chat (the "All three"
+   * layout), and not one of the tabs. Asking for it there changes nothing
+   * else: it is already on screen.
+   */
+  setTrio(on) {
+    this.trio = on;
+    this.els.tabSource.hidden = on;
+    this.setView(on && this.view === 'source' ? 'chat' : this.view);
+  }
+
   setView(view) {
+    if (this.trio && view === 'source') view = this.view === 'source' ? 'chat' : this.view;
     this.view = view;
     this.els.messages.hidden = view !== 'chat';
     this.els.transcript.hidden = view !== 'transcript';
-    this.els.editorPane.hidden = view !== 'source';
+    this.els.editorPane.hidden = !this.sourceShown;
     this.els.peekPane.hidden = view !== 'peek';
     this.els.tabChat.classList.toggle('active', view === 'chat');
     this.els.tabTranscript.classList.toggle('active', view === 'transcript');
@@ -123,6 +142,7 @@ export class ChatPanel {
       const info = await getJSON('api/info');
       this.agent = info.agent || { available: false, reason: 'unknown' };
       this.settings.set(this.agent);
+      this.context.set(this.agent.context);
       this._renderStatus();
     } catch {
       this._renderStatus();
@@ -424,6 +444,7 @@ export class ChatPanel {
     this.els.interrupt.hidden = !busy;
     this.sessions.setBusy(busy);
     this.settings.setBusy(busy);
+    this.context.setBusy(busy);
     this._renderStatus();
   }
 
@@ -497,6 +518,10 @@ export class ChatPanel {
       case 'git_changed':
         // A commit, pull or push in another window, or the remote moving.
         this.onGitChanged?.(event);
+        break;
+      case 'agent_context':
+        // What the reply just ended said of how full the context is.
+        this.context.set(event.context);
         break;
       case 'agent_settings':
         // Chosen here or in another window: the button says what is in use.

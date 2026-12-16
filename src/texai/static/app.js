@@ -25,6 +25,7 @@ import { Picker } from './pick.js';
 import { SlideBlocks } from './slides.js';
 import { micButton } from './speech.js';
 import { showToast } from './toast.js';
+import { Waiting } from './waiting.js';
 import { PdfViewer } from './viewer.js';
 
 const POLL_MS = 1000;
@@ -53,7 +54,9 @@ const els = {
   modKey: document.getElementById('mod-key'),
   composer: document.getElementById('composer'),
   app: document.querySelector('.app'),
-  panelToggle: document.getElementById('panel-toggle'),
+  layoutButton: document.getElementById('layout-button'),
+  layoutLabel: document.getElementById('layout-label'),
+  layoutMenu: document.getElementById('layout-menu'),
   viewButton: document.getElementById('view-button'),
   viewMenu: document.getElementById('view-menu'),
   hintbar: document.getElementById('hintbar'),
@@ -318,7 +321,7 @@ picker = new Picker({
   onPick: picked,
   onError: (message) => showToast(message, { type: 'error' }),
 });
-document.getElementById('panel-close').addEventListener('click', () => setPanelVisible(false));
+document.getElementById('panel-close').addEventListener('click', () => setLayout('page', { remember: true }));
 notes.slideSpots = (file, line) => slides.spotsFor(file, line);
 marks.slideRects = (file, line, page) => slides.rectsFor(file, line, page);
 // A note sits just past its block's anchor, so it moves when the anchors go.
@@ -334,10 +337,13 @@ const scrollSync = new ScrollSync({ viewer, editor, button: els.toggleSync });
 // The composer writes to the agent, so it only belongs to the chat views.
 chat.onViewChange = (view) => {
   els.composer.hidden = view === 'source' || view === 'peek';
-  editor.setActive(view === 'source');
+  const shown = chat.sourceShown;
+  const was = editor.active;
+  editor.setActive(shown);
   // Coming back to a source that has been sitting still while the page moved:
   // catch it up rather than wait for the next scroll.
-  if (view === 'source') scrollSync.align();
+  if (shown && !was) scrollSync.align();
+  showLayout();
 };
 
 /* ---------------- the right-hand panel ---------------- */
@@ -347,15 +353,13 @@ chat.onViewChange = (view) => {
 // choice is remembered. Anything that only makes sense in the panel — opening a
 // source, attaching a passage — brings it back rather than working unseen.
 const PANEL_KEY = 'texai.panel';
+const LAYOUT_KEY = 'texai.layout';
 let panelVisible = true;
 
 function setPanelVisible(visible) {
   if (visible === panelVisible) return;
   panelVisible = visible;
   els.app.classList.toggle('panel-hidden', !visible);
-  els.panelToggle.classList.toggle('on', visible);
-  els.panelToggle.setAttribute('aria-pressed', String(visible));
-  els.panelToggle.title = `${visible ? 'Hide' : 'Show'} the chat and source panel ${panelShortcut()}`;
   try {
     localStorage.setItem(PANEL_KEY, visible ? '1' : '0');
   } catch {
@@ -367,19 +371,215 @@ function setPanelVisible(visible) {
     updateZoomReadout();
   }
   // CodeMirror measures nothing while hidden, and the page may have moved on.
-  if (visible && chat.view === 'source') {
+  if (visible && chat.sourceShown) {
     setTimeout(() => {
       editor.cm?.refresh();
       scrollSync.align();
     }, 0);
   }
+  showLayout();
 }
 
 function panelShortcut() {
   return `(${IS_MAC ? 'Cmd' : 'Ctrl'}-\\)`;
 }
 
-els.panelToggle.addEventListener('click', () => setPanelVisible(!panelVisible));
+/* ---------------- what is waiting, and the files ---------------- */
+
+// One list of what there is to do, at the head of the side panel (see
+// waiting.js), read from what the page already knows.
+const waiting = new Waiting({
+  host: document.getElementById('waiting'),
+  toggle: document.getElementById('contents-toggle'),
+  read: () => ({
+    changes: marks ? marks.marks.filter((mark) => !mark.accepted).length : 0,
+    proposals: (notes?.items || [])
+      .filter((item) => item.place === 'proposal')
+      .map((item) => ({ file: item.file, line: item.line, count: item.options?.length || item.count || 1, item })),
+    behind: git.status?.behind || 0,
+    upstream: git.status?.upstream || '',
+    sync: git.status?.sync || 'off',
+    conflicted: Boolean(git.status?.conflicted),
+    asks: chat._asks?.size || 0,
+  }),
+  go: {
+    chat: () => {
+      setLayout(panelVisible && currentLayout() !== 'source' ? currentLayout() : 'chat');
+      chat.setView('chat');
+    },
+    // After this press has been seen by the panel's own click-away.
+    git: () => setTimeout(() => git.toggle(true), 0),
+    changes: () => {
+      marks.reveal();
+      const first = marks.marks.find((mark) => !mark.accepted);
+      if (first) goTo(first.file, first.newStart, { quiet: true });
+    },
+    proposal: (proposal) => {
+      goTo(proposal.file, proposal.line, { quiet: true });
+      notes.onPeek(proposal.item);
+    },
+    pull: () => setTimeout(() => {
+      git.toggle(true);
+      git.run('pull', 'Pulling\u2026');
+    }, 0),
+  },
+});
+// What it reads changes by many hands; looking again is cheap, and it draws
+// only when what it would say is different.
+setInterval(() => waiting.render(), 1200);
+
+// The project's files, under the contents: a press opens one in the source.
+const sideFiles = document.getElementById('side-files');
+async function listFiles() {
+  if (!sideFiles.open) return;
+  try {
+    const { files, rootTex } = await getJSON('api/source/files');
+    document.getElementById('side-files-list').replaceChildren(...files.map((file) => {
+      const name = typeof file === 'string' ? file : file.path;
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.textContent = name;
+      button.title = `Open ${name} in the source`;
+      if (name === rootTex) button.className = 'root';
+      button.addEventListener('click', () => editAt(name, 1));
+      return button;
+    }));
+  } catch {
+    /* the list keeps what it had */
+  }
+}
+sideFiles.addEventListener('toggle', listFiles);
+
+/* ---------------- settings ---------------- */
+
+// Everything that is set once, in one place (see index.html). The controls
+// in it are wired where they always were, by what they do: the dialog is only
+// where they are.
+const settingsDialog = document.getElementById('settings');
+
+function openSettings() {
+  if (!settingsDialog.open) settingsDialog.showModal();
+}
+
+document.getElementById('settings-button').addEventListener('click', openSettings);
+document.getElementById('settings-close').addEventListener('click', () => settingsDialog.close());
+// A press on the backdrop is a press on the dialog itself, outside its contents.
+settingsDialog.addEventListener('click', (event) => {
+  if (event.target === settingsDialog) settingsDialog.close();
+});
+git.onSettings = openSettings;
+document.getElementById('settings-signin').addEventListener('click', () => {
+  settingsDialog.close();
+  setLayout(panelVisible ? currentLayout() : lastBeside);
+  chat.signIn?.toggle();
+});
+
+function showProject(info) {
+  const facts = [
+    ['Folder', info.root],
+    ['Document', info.rootTex || info.pdf],
+    ['PDF', info.pdf],
+    ['Built with', info.buildCommand || 'no build command'],
+    ['texai', info.version],
+  ];
+  const list = document.getElementById('settings-project');
+  list.replaceChildren(...facts.flatMap(([name, value]) => {
+    const dt = document.createElement('dt');
+    dt.textContent = name;
+    const dd = document.createElement('dd');
+    dd.textContent = value || '';
+    return [dt, dd];
+  }));
+  document.getElementById('settings-signin').hidden = info.agent?.kind !== 'claude';
+}
+
+/* ---------------- how much is on screen ---------------- */
+
+// One button says which of four layouts the window is in, from the least on
+// screen at once to the most, and opens a menu of them. It used to be said
+// in pieces: a switch for the panel, and whichever tab happened to be
+// showing in it, with no way to have the source and the chat together.
+const LAYOUTS = {
+  page: 'Page',
+  chat: 'Page and chat',
+  source: 'Page and source',
+  all: 'All three',
+};
+// Three panes want a window wide enough to hold them.
+const TRIO_MIN_WIDTH = 1180;
+let lastBeside = 'chat';
+
+function currentLayout() {
+  if (!panelVisible) return 'page';
+  if (chat.trio) return 'all';
+  return chat.view === 'source' ? 'source' : 'chat';
+}
+
+function showLayout() {
+  const layout = currentLayout();
+  if (layout !== 'page') lastBeside = layout;
+  els.layoutLabel.textContent = LAYOUTS[layout];
+  for (const item of els.layoutMenu.querySelectorAll('[data-layout]')) {
+    item.setAttribute('aria-pressed', String(item.dataset.layout === layout));
+    if (item.dataset.layout === 'all') item.disabled = window.innerWidth < TRIO_MIN_WIDTH;
+  }
+}
+
+// `remember`: chosen by the reader, from the menu or its shortcut, and so
+// what the window opens in next time. What the page does for itself (the
+// panel brought back to show a source) is not a choice to keep.
+function setLayout(layout, { remember = false } = {}) {
+  if (remember) {
+    try {
+      localStorage.setItem(LAYOUT_KEY, layout);
+    } catch {
+      /* storage disabled: it just will not be remembered */
+    }
+  }
+  if (layout === 'all' && window.innerWidth < TRIO_MIN_WIDTH) layout = 'source';
+  const trio = layout === 'all';
+  if (trio !== Boolean(chat.trio)) {
+    els.app.classList.toggle('trio', trio);
+    chat.setTrio(trio);
+  }
+  if (layout === 'source') chat.setView('source');
+  else if (layout === 'chat' && chat.view === 'source') chat.setView('chat');
+  setPanelVisible(layout !== 'page');
+  // The page's share of the window changed, with or without the panel coming or going.
+  if (viewer.fitWidth) {
+    viewer.setFitWidth();
+    updateZoomReadout();
+  }
+  if (chat.sourceShown) setTimeout(() => editor.cm?.refresh(), 0);
+  showLayout();
+}
+
+function setLayoutMenu(open) {
+  els.layoutMenu.hidden = !open;
+  els.layoutButton.setAttribute('aria-expanded', String(open));
+  els.layoutButton.classList.toggle('on', open);
+  if (open) showLayout();
+}
+
+els.layoutButton.addEventListener('click', () => setLayoutMenu(els.layoutMenu.hidden));
+els.layoutMenu.addEventListener('click', (event) => {
+  const item = event.target.closest('[data-layout]');
+  if (!item || item.disabled) return;
+  setLayoutMenu(false);
+  setLayout(item.dataset.layout, { remember: true });
+});
+document.addEventListener('click', (event) => {
+  if (els.layoutMenu.hidden) return;
+  if (els.layoutMenu.contains(event.target) || els.layoutButton.contains(event.target)) return;
+  setLayoutMenu(false);
+});
+document.addEventListener('keydown', (event) => {
+  if (event.key === 'Escape' && !els.layoutMenu.hidden) setLayoutMenu(false);
+});
+// A window made too narrow for three panes goes back to two.
+window.addEventListener('resize', () => {
+  if (chat.trio && window.innerWidth < TRIO_MIN_WIDTH) setLayout('source');
+});
 
 /** Open the source behind a spot in the document. */
 async function editAt(file, line, column = null) {
@@ -404,7 +604,7 @@ async function goToPlace(file, line, phrase = null) {
   }
   const found = await goTo(file, line, { quiet: true, phrases: phrase ? [phrase] : [] });
   if (found?.found) {
-    if (chat.view === 'source') editor.open(file, line);
+    if (chat.sourceShown) editor.open(file, line);
     return;
   }
   await editAt(file, line);
@@ -1029,7 +1229,8 @@ els.viewer.addEventListener('dblclick', onViewerDoubleClick);
 
   const apply = (clientX) => {
     const width = Math.min(Math.max(window.innerWidth - clientX, 280), window.innerWidth - 320);
-    document.documentElement.style.setProperty('--chat-width', `${Math.round(width)}px`);
+    document.documentElement.style.setProperty(
+      chat.trio ? '--trio-width' : '--chat-width', `${Math.round(width)}px`);
   };
 
   splitter.addEventListener('mousedown', (event) => {
@@ -1060,7 +1261,7 @@ document.addEventListener(
     if (event.key === '\\') {
       event.preventDefault();
       event.stopPropagation();
-      setPanelVisible(!panelVisible);
+      setLayout(panelVisible ? 'page' : lastBeside, { remember: true });
       return;
     }
     if (event.key !== 'p' && event.key !== 'P') return;
@@ -1099,20 +1300,27 @@ async function boot() {
     const button = document.getElementById(id);
     button.title = `${button.title} ${shortcut}`;
   }
-  els.panelToggle.title = `${els.panelToggle.title} ${panelShortcut()}`;
+  els.layoutButton.title = `${els.layoutButton.title}. ${IS_MAC ? 'Cmd' : 'Ctrl'}-\\ puts what is beside the page away, and brings it back`;
   // Before the PDF loads, so it is fitted to the width it will actually have.
+  let remembered = null;
   try {
-    const remembered = localStorage.getItem(PANEL_KEY);
+    let layout = localStorage.getItem(LAYOUT_KEY);
+    // A window that remembers the old switch is in what it said.
+    if (!LAYOUTS[layout]) layout = localStorage.getItem(PANEL_KEY) === '0' ? 'page' : null;
     // Where the panel comes over the page (see styles.css) it starts put away.
-    if (remembered === '0' || (remembered === null && window.innerWidth <= 1000)) {
-      setPanelVisible(false);
-    }
+    if (window.innerWidth <= 1000) layout = layout === 'page' || layout === null ? 'page' : 'chat';
+    // The page alone, now; the source beside it once the editor knows which
+    // project it is in, and so where it was last left (see below).
+    if (layout === 'page') setLayout('page');
+    else showLayout();
+    if (layout === 'source' || layout === 'all') remembered = layout;
   } catch {
     /* storage disabled: start with the panel showing */
   }
   refreshContents();
   try {
     const info = await getJSON('api/info');
+    showProject(info);
     els.pdfName.textContent = info.pdf;
     els.pdfName.title = `${info.root}/${info.pdf}`;
     els.download.download = info.pdf.split('/').pop();
@@ -1121,6 +1329,7 @@ async function boot() {
     // browser: two papers open on the same port are two different places.
     editor.setPlaceScope(info.root);
     editor.configureCompletion(info.completion || { available: false });
+    if (remembered) setLayout(remembered);
     document.title = `${info.pdf} — texai`;
     if (info.workspace) {
       // One of several on this server: named for what it is, with the way
@@ -1162,7 +1371,7 @@ async function boot() {
 // Read-only handles; nothing here is part of the page's own control flow.
 window.__texai = {
   viewer, chat, marks, paraGuide, notes, editor, git, jump, contents, project, refreshContents,
-  history: viewHistory, scrollSync, inline, ask, setPanelVisible, peek,
+  history: viewHistory, scrollSync, inline, ask, setPanelVisible, peek, waiting, setLayout,
 };
 
 boot().catch((err) => showEmpty(`Startup failed: ${err.message}`, true));

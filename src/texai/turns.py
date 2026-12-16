@@ -267,6 +267,18 @@ class TurnController:
             self._task = asyncio.create_task(self._run(turn, self._ask_agent))
         return turn
 
+    async def compact(self) -> Turn:
+        """Have the agent put what it holds of the conversation into a
+        summary, so that the next replies have room and cost less. A turn of
+        its own, which edits nothing."""
+        if self.busy:
+            raise TurnBusy("an agent turn is already running")
+        if not self.agent.running:
+            await self.agent.start()
+        turn = self._start_turn("Compact the conversation", "/compact", [])
+        self._task = asyncio.create_task(self._run(turn, self._ask_agent))
+        return turn
+
     def _with_news(self, prompt: str) -> str:
         """The prompt, after whatever the agent has missed since its last turn."""
         if not self._news:

@@ -83,7 +83,8 @@ for (let i = 0; i < 40; i += 1) {
 /* ---------------- the shell fits the viewport ---------------- */
 
 const shell = await cdp.json(`(() => {
-  const app = document.querySelector('.app');
+  // The window's own bar is over the panes: together they are the window.
+  const app = document.querySelector('.shell');
   const vc = document.getElementById('viewer-container');
   return {
     window: window.innerHeight,
@@ -1443,7 +1444,8 @@ for (let i = 0; i < 20; i += 1) {
 const gitPill = await cdp.json(`(() => {
   const pill = document.getElementById('git-pill');
   const r = pill.getBoundingClientRect();
-  const toolbar = document.querySelector('.toolbar').getBoundingClientRect();
+  // Git is the project's, not the page's: on the window's bar.
+  const toolbar = document.querySelector('.app-bar').getBoundingClientRect();
   return {
     visible: r.height > 0,
     insideToolbar: r.top >= toolbar.top - 1 && r.bottom <= toolbar.bottom + 1,
@@ -2285,14 +2287,23 @@ if (canLocate) {
       canvas: Math.round(canvas.width),
       window: window.innerWidth,
       page: Math.round(document.querySelector('#viewer .page').getBoundingClientRect().width),
-      pressed: document.getElementById('panel-toggle').getAttribute('aria-pressed'),
-      stored: localStorage.getItem('texai.panel'),
+      pressed: document.getElementById('layout-label').textContent,
+      stored: localStorage.getItem('texai.layout'),
+      ticked: [...document.querySelectorAll('#layout-menu [aria-pressed="true"]')].map((b) => b.dataset.layout).join(),
     };
   })()`;
   const shown = await cdp.json(measure);
   await cdp.eval(`window.__texai.viewer.setFitWidth()`);
   const fitted = await cdp.json(measure);
-  await cdp.eval(`document.getElementById('panel-toggle').click()`);
+  // How much is on screen is one menu on the window's bar: the page alone.
+  await cdp.eval(`document.getElementById('layout-button').click()`);
+  const offered = await cdp.json(`({
+    open: !document.getElementById('layout-menu').hidden,
+    choices: [...document.querySelectorAll('#layout-menu [data-layout]')].map((b) => b.dataset.layout),
+  })`);
+  check('one menu says how much is on screen, from the least to the most',
+    offered.open && offered.choices.join() === 'page,chat,source,all', JSON.stringify(offered));
+  await cdp.eval(`document.querySelector('#layout-menu [data-layout="page"]').click()`);
   await sleep(400);
   const hidden = await cdp.json(measure);
   console.log('panel:', JSON.stringify({ shown, hidden }));
@@ -2300,13 +2311,60 @@ if (canLocate) {
   check('the page side takes the whole window', hidden.canvas === hidden.window,
     `${hidden.canvas} vs ${hidden.window}`);
   check('a fitted page grows into the room', hidden.page > fitted.page, `${fitted.page} -> ${hidden.page}`);
-  check('the toggle reads as off, and is remembered', hidden.pressed === 'false' && hidden.stored === '0',
+  check('the button says which layout it is, the menu is put away, and it is remembered',
+    hidden.pressed === 'Page' && hidden.stored === 'page' && hidden.ticked === 'page'
+      && await cdp.eval(`document.getElementById('layout-menu').hidden`),
     `${hidden.pressed} / ${hidden.stored}`);
 
-  await cdp.eval(`document.getElementById('panel-toggle').click()`);
+  await cdp.eval(`document.querySelector('#layout-menu [data-layout="chat"]').click()`);
   await sleep(300);
   const back = await cdp.json(measure);
-  check('showing it again restores the panel', back.pane > 200 && back.pressed === 'true', `${back.pane}px`);
+  check('showing it again restores the panel', back.pane > 200 && back.pressed === 'Page and chat', `${back.pane}px`);
+
+  // The source beside the page; and then the source and the chat, each in a column.
+  const beside = async (layout) => {
+    await cdp.eval(`document.querySelector('#layout-menu [data-layout="${layout}"]').click()`);
+    await sleep(500);
+    return cdp.json(`(() => {
+      const r = (id) => document.getElementById(id).getBoundingClientRect();
+      const shown = (id) => !document.getElementById(id).hidden && r(id).width > 0;
+      return {
+        label: document.getElementById('layout-label').textContent,
+        source: shown('editor-pane'), chat: shown('messages'), composer: shown('composer'),
+        sourceTab: shown('tab-source'),
+        sideBySide: r('editor-pane').right <= r('messages').left + 1,
+        pane: Math.round(document.querySelector('.chat-pane').getBoundingClientRect().width),
+        active: document.querySelector('.tab.active').textContent,
+        editorActive: window.__texai.editor.active,
+      };
+    })()`);
+  };
+  const withSource = await beside('source');
+  check('Page and source shows the source in the panel',
+    withSource.label === 'Page and source' && withSource.source && !withSource.chat
+      && withSource.active === 'Source' && withSource.editorActive, JSON.stringify(withSource));
+  const three = await beside('all');
+  check('All three has the source and the chat side by side, and no Source tab',
+    three.label === 'All three' && three.source && three.chat && three.composer
+      && three.sideBySide && !three.sourceTab && three.editorActive && three.pane > withSource.pane,
+    JSON.stringify(three));
+  await cdp.eval(`window.__texai.chat.onEdit('main.tex', 5, 1, null)`);
+  await sleep(300);
+  const stillThree = await cdp.json(`({
+    label: document.getElementById('layout-label').textContent,
+    chat: !document.getElementById('messages').hidden,
+  })`);
+  check('opening a source there leaves the chat where it is',
+    stillThree.label === 'All three' && stillThree.chat, JSON.stringify(stillThree));
+  const twoAgain = await beside('chat');
+  check('back to Page and chat: the source is a tab again',
+    twoAgain.label === 'Page and chat' && !twoAgain.source && twoAgain.chat && twoAgain.sourceTab
+      && twoAgain.pane < three.pane, JSON.stringify(twoAgain));
+  // A tab pressed says so on the button too.
+  await cdp.eval(`document.getElementById('tab-source').click()`);
+  const byTab = await cdp.eval(`document.getElementById('layout-label').textContent`);
+  await cdp.eval(`document.getElementById('tab-chat').click()`);
+  check('the Source tab and the menu say the same thing', byTab === 'Page and source', byTab);
 
   // Opening a source needs the panel, so it comes back on its own.
 
@@ -2436,7 +2494,7 @@ if (canLocate) {
         height: Math.round(pane.height),
         overflow: Math.round(Math.max(...shown.map((el) => el.getBoundingClientRect().right)) - pane.right),
         tallest: Math.round(Math.max(...shown.map((el) => el.getBoundingClientRect().height))),
-        toggle: document.getElementById('panel-toggle').getBoundingClientRect().width > 0,
+        toggle: document.getElementById('layout-button').getBoundingClientRect().width > 0,
       };
     }
     app.style.gridTemplateColumns = '';
@@ -2513,6 +2571,184 @@ if (canLocate) {
       // Back on the default: named for what it is, once the runtime has said.
       && !/haiku/i.test(picker.back) && picker.back.length > 0 && picker.closed,
     JSON.stringify(picker));
+}
+
+const until = async (expression, tries = 40) => {
+  for (let i = 0; i < tries; i += 1) {
+    if (await cdp.eval(expression)) return true;
+    await sleep(250);
+  }
+  return false;
+};
+
+// ---------------- one bar for the window, one for the page ----------------
+{
+  await cdp.eval(`window.__texai.setLayout('chat')`);
+  await sleep(300);
+  const bars = await cdp.json(`(() => {
+    const r = (n) => n.getBoundingClientRect();
+    const bar = document.querySelector('.app-bar'), page = document.querySelector('.toolbar');
+    const ids = (root) => [...root.querySelectorAll('[id]')].map((n) => n.id);
+    return {
+      barWidth: Math.round(r(bar).width), window: window.innerWidth,
+      barAbove: r(bar).bottom <= r(page).top + 1 && r(bar).bottom <= r(document.querySelector('.chat-header')).top + 1,
+      onBar: ['git-pill', 'layout-button', 'settings-button', 'pdf-name'].every((id) => ids(bar).includes(id)),
+      onPage: ['contents-toggle', 'zoom-in', 'page-readout', 'pick-block', 'toggle-marks', 'view-button', 'download-pdf']
+        .every((id) => ids(page).includes(id)),
+      strays: ids(page).filter((id) => ['git-pill', 'home-link', 'conn', 'update-pill'].includes(id)),
+      spill: Math.round(Math.max(...[...bar.children].filter((n) => r(n).width > 0).map((n) => r(n).right)) - r(bar).right),
+    };
+  })()`);
+  console.log('bars:', JSON.stringify(bars));
+  check('the window has a bar of its own, its whole width, over the panes',
+    bars.barWidth === bars.window && bars.barAbove, JSON.stringify(bars));
+  check('the project, git, the layout and settings are on it; what acts on the page is on the page\'s',
+    bars.onBar && bars.onPage && bars.strays.length === 0 && bars.spill <= 0, JSON.stringify(bars));
+}
+
+// ---------------- settings: one place ----------------
+{
+  await cdp.eval(`document.getElementById('settings-button').click()`);
+  await sleep(300);
+  const settings = await cdp.json(`(() => {
+    const dialog = document.getElementById('settings');
+    const inside = (id) => dialog.contains(document.getElementById(id));
+    const r = dialog.getBoundingClientRect();
+    return {
+      open: dialog.open,
+      onScreen: r.top >= 0 && r.bottom <= window.innerHeight && r.left >= 0 && r.right <= window.innerWidth,
+      has: ['settings-model', 'settings-effort', 'settings-web', 'settings-git', 'toggle-auto-accept',
+        'toggle-sync', 'toggle-follow', 'git-sync'].filter(inside),
+      models: document.getElementById('settings-model').options.length,
+      facts: [...document.querySelectorAll('#settings-project dt')].map((n) => n.textContent),
+      inViewMenu: [...document.querySelectorAll('#view-menu [id]')].map((n) => n.id),
+      inModelMenu: (() => { document.getElementById('agent-settings-button').click();
+        const labels = [...document.querySelectorAll('#agent-settings-menu .menu-label')].map((n) => n.textContent);
+        document.getElementById('agent-settings-button').click(); return labels; })(),
+    };
+  })()`);
+  console.log('settings:', JSON.stringify(settings));
+  check('Settings opens over the page, and fits the window', settings.open && settings.onScreen, JSON.stringify(settings));
+  check('it holds the model, what the agent may do, and how changes and the source are treated',
+    settings.has.length === 8 && settings.models >= 1 && settings.facts.includes('Built with'),
+    JSON.stringify(settings.has));
+  check('the View menu is left with what is drawn on the page, and the model menu with the model',
+    !settings.inViewMenu.some((id) => ['toggle-sync', 'toggle-auto-accept', 'toggle-follow'].includes(id))
+      && settings.inViewMenu.includes('toggle-guides')
+      && settings.inModelMenu.join() === 'Model,Effort', JSON.stringify([settings.inViewMenu, settings.inModelMenu]));
+  const before = await cdp.eval(`document.getElementById('toggle-follow').getAttribute('aria-pressed')`);
+  await cdp.eval(`document.getElementById('toggle-follow').click()`);
+  const flipped = await cdp.json(`({
+    pressed: document.getElementById('toggle-follow').getAttribute('aria-pressed'),
+    follow: window.__texai.editor.follow,
+  })`);
+  await cdp.eval(`document.getElementById('toggle-follow').click()`);
+  check('a switch there does what its tick did', flipped.pressed !== before && String(flipped.follow) === flipped.pressed,
+    JSON.stringify({ before, flipped }));
+  await cdp.eval(`document.getElementById('settings-close').click()`);
+  check('and it closes', !(await cdp.eval(`document.getElementById('settings').open`)));
+}
+
+// ---------------- what is waiting, in one list ----------------
+{
+  const waiting = async () => {
+    await cdp.eval(`window.__texai.waiting.render()`);
+    return cdp.json(`({
+      badge: document.querySelector('.waiting-count').hidden ? '' : document.querySelector('.waiting-count').textContent,
+      shown: !document.getElementById('waiting').hidden,
+      rows: [...document.querySelectorAll('.waiting-row')].map((r) => r.querySelector('.waiting-what').firstChild.textContent + ' / ' + r.querySelector('.waiting-act').textContent),
+    })`);
+  };
+  await cdp.eval(`(() => {
+    const t = window.__texai;
+    t.__kept = { status: t.git.status, items: t.notes.items, marks: t.marks.marks, asks: t.chat._asks };
+    t.git.status = { ...(t.git.status || {}), repo: true, behind: 0, sync: 'off', conflicted: false };
+    t.notes.items = t.notes.items.filter((i) => i.place !== 'proposal');
+    t.marks.marks = [];
+    t.chat._asks = new Map();
+  })()`);
+  const none = await waiting();
+  check('with nothing to do, the list is not there and the button carries no count',
+    !none.shown && none.badge === '' && none.rows.length === 0, JSON.stringify(none));
+  await cdp.eval(`(() => {
+    const t = window.__texai;
+    t.git.status = { ...t.git.status, behind: 2, upstream: 'origin/main' };
+    t.marks.marks = [{ accepted: false, file: 'main.tex', newStart: 3 }, { accepted: true }, { accepted: false, file: 'main.tex', newStart: 9 }];
+    t.notes.items = [...t.notes.items, { place: 'proposal', file: 'sections/data.tex', line: 4, options: [{}, {}] }];
+    t.chat._asks = new Map([['ask-1', document.createElement('div')]]);
+  })()`);
+  const some = await waiting();
+  console.log('waiting:', JSON.stringify(some));
+  check('what waits is said in one list: a question, changes, a choice, what is new on the remote',
+    some.rows.join(' | ') === [
+      'The agent is asking for your leave / Answer',
+      '2 changes of the agent\u2019s to accept or reject / Show',
+      'A choice of 2 versions / Compare',
+      '2 new commits on origin/main / Pull',
+    ].join(' | '), JSON.stringify(some.rows));
+  check('and counted on the button that opens the panel', some.badge === '4', some.badge);
+  await cdp.eval(`window.__texai.git.status = { ...window.__texai.git.status, sync: 'pull' }`);
+  const synced = await waiting();
+  check('a project kept in step is not asked to pull', synced.rows.length === 3 && synced.badge === '3',
+    JSON.stringify(synced.rows));
+  await cdp.eval(`(() => {
+    const t = window.__texai;
+    t.git.status = t.__kept.status; t.notes.items = t.__kept.items; t.marks.marks = t.__kept.marks; t.chat._asks = t.__kept.asks;
+  })()`);
+  await waiting();
+
+  // The files, under the contents.
+  const openPanel = await cdp.eval(`document.getElementById('contents').hidden`);
+  if (openPanel) await cdp.eval(`document.getElementById('contents-toggle').click()`);
+  await cdp.eval(`document.getElementById('side-files').open = true`);
+  await until(`document.querySelectorAll('#side-files-list button').length > 0`);
+  const files = await cdp.json(`({
+    names: [...document.querySelectorAll('#side-files-list button')].map((b) => b.textContent),
+    root: document.querySelector('#side-files-list button.root')?.textContent,
+  })`);
+  check('the side panel lists the project\'s files, the document first among them',
+    files.names.includes('sections/model.tex') && files.root === 'main.tex', JSON.stringify(files));
+  await cdp.eval(`[...document.querySelectorAll('#side-files-list button')].find((b) => b.textContent === 'sections/model.tex').click()`);
+  await until(`window.__texai.editor.file === 'sections/model.tex'`);
+  check('a press opens one in the source',
+    await cdp.eval(`window.__texai.editor.file === 'sections/model.tex' && !document.getElementById('editor-pane').hidden`));
+  await cdp.eval(`document.getElementById('side-files').open = false`);
+  if (openPanel) await cdp.eval(`document.getElementById('contents-toggle').click()`);
+  await cdp.eval(`window.__texai.setLayout('chat')`);
+}
+
+// ---------------- how full the agent's context is ----------------
+{
+  const ring = async (used) => {
+    await cdp.eval(`window.__texai.chat.context.set(${JSON.stringify(used)})`);
+    return cdp.json(`(() => {
+      const wrap = document.getElementById('context'), button = wrap.querySelector('.context-ring');
+      return { shown: !wrap.hidden && wrap.getBoundingClientRect().width > 0, tone: button.dataset.tone, title: button.title,
+        arc: wrap.querySelector('.context-used').getAttribute('stroke-dasharray') };
+    })()`);
+  };
+  const unknown = await ring(null);
+  check('no figure, no ring', !unknown.shown, JSON.stringify(unknown));
+  const little = await ring({ tokens: 15000, max: 1000000, compactsAt: 967000 });
+  check('a reply that said how full the context is draws the ring',
+    little.shown && little.tone === 'ok' && little.title.includes('15k of 967k tokens'), JSON.stringify(little));
+  const filling = await ring({ tokens: 640000, max: 1000000, compactsAt: 967000 });
+  const full = await ring({ tokens: 190000, max: 200000 });
+  check('it warns as it fills, against where the agent would compact by itself',
+    filling.tone === 'warn' && filling.title.includes('66%') && full.tone === 'full' && full.title.includes('95%'),
+    JSON.stringify([filling.title, full.title]));
+  await cdp.eval(`document.querySelector('.context-ring').click()`);
+  const menu = await cdp.json(`(() => {
+    const m = document.querySelector('.context-menu'), r = m.getBoundingClientRect();
+    return { open: !m.hidden, says: m.querySelector('.context-says').textContent,
+      button: m.querySelector('.context-compact').textContent,
+      onScreen: r.top >= 0 && r.bottom <= window.innerHeight && r.left >= 0 && r.right <= window.innerWidth };
+  })()`);
+  check('a press says the figures and offers to compact, in a box that stays on screen',
+    menu.open && menu.says.includes('190k of 200k') && menu.button === 'Compact now' && menu.onScreen,
+    JSON.stringify(menu));
+  await cdp.eval(`document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))`);
+  await ring(null);
 }
 
 const failed = results.filter((r) => !r.ok);

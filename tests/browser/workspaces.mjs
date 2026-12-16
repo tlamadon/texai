@@ -323,8 +323,9 @@ await cdp.until(`document.querySelectorAll('#viewer canvas').length > 0`, 120, 5
 await cdp.until(`!document.getElementById('home-link').hidden`);
 await sleep(800);
 const phone = await cdp.json(`(() => {
-  const bar = document.querySelector('.toolbar').getBoundingClientRect();
-  const kids = [...document.querySelector('.toolbar').children]
+  // The way home is the window's, not the page's: on the window's bar.
+  const bar = document.querySelector('.app-bar').getBoundingClientRect();
+  const kids = [...document.querySelector('.app-bar').children, ...document.querySelector('.toolbar').children]
     .filter(k => k.getBoundingClientRect().width > 0 && !k.classList.contains('spacer'));
   const link = document.getElementById('home-link');
   const home = link.getBoundingClientRect();

@@ -61,6 +61,8 @@ AGENT_KINDS = ("claude", "codex")
 # How hard Claude thinks before answering (the SDK's ``effort``). None leaves
 # it to Claude Code's own default.
 EFFORT_LEVELS = ("low", "medium", "high", "xhigh", "max")
+# How long the runtime is given to say how full its context is.
+CONTEXT_SECONDS = 10.0
 
 # Everything the agent needs to edit LaTeX. Bash is deliberately absent: the
 # harness owns compilation, so a shell would only add risk and thrash.
@@ -593,6 +595,8 @@ class AgentSession:
         self.web: Any = None
         # Running git, likewise (see texai.gitaccess).
         self.git: Any = None
+        # How full the runtime's context was when the last reply ended, if it said.
+        self.context: dict[str, Any] | None = None
         self.turn_id: str | None = None
         self._client: Any = None
         self._lock = asyncio.Lock()
@@ -675,6 +679,9 @@ class AgentSession:
         """
         await self.stop()
         self.resume(session_id)
+        # Another conversation, another context: not known until it has replied.
+        self.context = None
+        self.bus.publish("agent_context", context=None, sessionId=session_id)
         self.bus.publish(
             "agent_session", sessionId=session_id, resumeCommand=self.resume_command()
         )
@@ -896,6 +903,14 @@ class AgentSession:
                         entry = transcript.system_entry(message.subtype, message.data)
                         if entry is not None:  # routine bookkeeping is dropped
                             emit(entry)
+                        if getattr(message, "subtype", None) == "compact_boundary":
+                            # Said in the conversation, in words.
+                            emit(
+                                transcript.notice_entry(
+                                    "The conversation was compacted: the agent now holds a "
+                                    "summary of it. What is written here is untouched."
+                                )
+                            )
                     elif isinstance(message, ResultMessage):
                         clock.harness("result")
                         clock.extra.update(_result_facts(message))
@@ -944,7 +959,33 @@ class AgentSession:
         if outcome.error:
             emit(transcript.notice_entry(outcome.error, is_error=True))
             self.bus.publish("agent_error", turnId=turn_id, message=outcome.error)
+        await self._note_context()
         return outcome
+
+    async def _note_context(self) -> None:
+        """Ask the runtime how full its context is, and tell the page: the
+        ring beside the message box. A runtime that cannot say, or does not in
+        time, costs the reply nothing."""
+        ask = getattr(self._client, "get_context_usage", None)
+        if ask is None:
+            return
+        try:
+            said = await asyncio.wait_for(ask(), CONTEXT_SECONDS)
+        except Exception:  # noqa: BLE001 - a figure for the page, not worth a reply
+            return
+        if not isinstance(said, dict):
+            return
+        tokens, limit = said.get("totalTokens"), said.get("maxTokens")
+        if not isinstance(tokens, int) or not isinstance(limit, int) or limit <= 0:
+            return
+        context: dict[str, Any] = {"tokens": tokens, "max": limit}
+        # Where the runtime compacts by itself, if it does: the ring is nearly
+        # full there, not at the window's own end.
+        threshold = said.get("autoCompactThreshold")
+        if said.get("isAutoCompactEnabled") and isinstance(threshold, int) and 0 < threshold <= limit:
+            context["compactsAt"] = threshold
+        self.context = context
+        self.bus.publish("agent_context", context=context, sessionId=self.session_id)
 
     async def interrupt(self) -> None:
         if self._started and self._client is not None:

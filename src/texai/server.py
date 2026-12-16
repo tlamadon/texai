@@ -556,6 +556,8 @@ def create_app(
                 "sessionId": agent_session.session_id,
                 # Lets you attach a real terminal to the very same conversation.
                 "resumeCommand": agent_session.resume_command(),
+                # How full its context was when the last reply ended, if known.
+                "context": getattr(agent_session, "context", None),
                 **agent_settings(),
             },
             "completion": {
@@ -776,6 +778,17 @@ def create_app(
 
         try:
             turn = await controller.submit(payload.message, payload.selections)
+        except TurnBusy as exc:
+            raise _error(409, "agent_busy", str(exc)) from exc
+        except AgentUnavailable as exc:
+            raise _error(503, "agent_unavailable", str(exc)) from exc
+        return {"ok": True, "turn": turn.as_dict()}
+
+    @app.post("/api/compact")
+    async def compact() -> dict[str, Any]:
+        """Have the agent compact the conversation it holds."""
+        try:
+            turn = await controller.compact()
         except TurnBusy as exc:
             raise _error(409, "agent_busy", str(exc)) from exc
         except AgentUnavailable as exc:

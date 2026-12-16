@@ -29,6 +29,13 @@ export class AgentSettingsMenu {
       button: document.getElementById('agent-settings-button'),
       label: document.getElementById('agent-settings-label'),
       pop: document.getElementById('agent-settings-menu'),
+      // The same choices in Settings, with what the agent may do.
+      model: document.getElementById('settings-model'),
+      effort: document.getElementById('settings-effort'),
+      web: document.getElementById('settings-web'),
+      webRow: document.getElementById('settings-web-row'),
+      git: document.getElementById('settings-git'),
+      gitRow: document.getElementById('settings-git-row'),
     };
     this.state = {
       model: null,
@@ -54,6 +61,11 @@ export class AgentSettingsMenu {
     document.addEventListener('keydown', (event) => {
       if (event.key === 'Escape' && !pop.hidden) this.toggle(false);
     });
+    const { model, effort, web, git } = this.els;
+    model.addEventListener('change', () => this.choose({ model: model.value || null }));
+    effort.addEventListener('change', () => this.choose({ effort: effort.value || null }));
+    web.addEventListener('change', () => this.chooseWeb(web.value));
+    git.addEventListener('change', () => this.chooseGit(git.value));
   }
 
   /** What /api/info, or an `agent_settings` event, says is in use. */
@@ -71,6 +83,7 @@ export class AgentSettingsMenu {
     this.busy = busy;
     this.els.button.disabled = busy;
     if (busy) this.toggle(false);
+    this._render();
   }
 
   toggle(open) {
@@ -112,8 +125,31 @@ export class AgentSettingsMenu {
     }
   }
 
+  /** The same in Settings: selects, and what the agent may do beside them. */
+  _renderSettings(nameOf) {
+    const { model, effort, models, efforts, defaultModel, web, git } = this.state;
+    const option = (value, text) => {
+      const node = el('option', '', text);
+      node.value = value;
+      return node;
+    };
+    const listed = model && !models.includes(model) ? [...models, model] : models;
+    this.els.model.replaceChildren(
+      option('', defaultModel ? `Default (${shortName(defaultModel)})` : 'Default'),
+      ...listed.map((name) => option(name, nameOf(name)))
+    );
+    this.els.model.value = model || '';
+    this.els.effort.replaceChildren(option('', 'Default'), ...efforts.map((name) => option(name, name)));
+    this.els.effort.value = effort || '';
+    for (const select of [this.els.model, this.els.effort]) select.disabled = this.busy;
+    this.els.webRow.hidden = !web;
+    if (web) this.els.web.value = web;
+    this.els.gitRow.hidden = !git;
+    if (git) this.els.git.value = git;
+  }
+
   _render() {
-    const { model, effort, models, efforts, catalog, defaultModel, web, git } = this.state;
+    const { model, effort, models, efforts, catalog, defaultModel } = this.state;
     const { button, label, pop } = this.els;
     // The model in use is always named: the one chosen, or what the default
     // is today once the runtime has said ("Opus 5").
@@ -121,6 +157,7 @@ export class AgentSettingsMenu {
     const nameOf = (value) => known.get(value)?.name || value;
     const inUse = model ? nameOf(model) : shortName(defaultModel) || 'Default model';
     label.textContent = [inUse, effort].filter(Boolean).join(' · ');
+    this._renderSettings(nameOf);
     button.title =
       `Model: ${model ? nameOf(model) : `the default${defaultModel ? ` (${defaultModel})` : ''}`}` +
       ` — effort: ${effort || 'default'}`;
@@ -158,30 +195,5 @@ export class AgentSettingsMenu {
       item('Default', !effort, () => this.choose({ effort: null })),
       ...efforts.map((name) => item(name, name === effort, () => this.choose({ effort: name }))),
     );
-    // Whether the agent may search the web, read pages and download papers,
-    // where it can at all.
-    if (web) {
-      const choice = (mode, text, hint) =>
-        item(text, web === mode, () => this.chooseWeb(mode), hint);
-      pop.append(
-        el('div', 'menu-rule'),
-        el('div', 'menu-label', 'Web search and downloads'),
-        choice('ask', 'Ask me first', 'The agent asks in the chat before it searches, reads a page or downloads a paper'),
-        choice('always', 'Always allow', 'The agent searches, reads pages and downloads papers without asking'),
-        choice('never', 'Never', 'The agent keeps to the project')
-      );
-    }
-    // Whether it may run git. Reading (status, log, diff) is never asked for.
-    if (git) {
-      const choice = (mode, text, hint) =>
-        item(text, git === mode, () => this.chooseGit(mode), hint);
-      pop.append(
-        el('div', 'menu-rule'),
-        el('div', 'menu-label', 'Git commands'),
-        choice('ask', 'Ask me first', 'The agent asks in the chat before a git command that changes the repository. Reading it (status, log, diff) is not asked for.'),
-        choice('always', 'Always allow', 'The agent commits, merges, pulls and pushes without asking. What cannot be undone (reset --hard, a forced push) is still asked for each time.'),
-        choice('never', 'Never', 'The agent runs no git command at all')
-      );
-    }
   }
 }

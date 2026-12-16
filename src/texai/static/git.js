@@ -31,6 +31,7 @@ export class GitPanel {
       pull: document.getElementById('git-pull'),
       push: document.getElementById('git-push'),
       ignore: document.getElementById('git-ignore'),
+      syncNote: document.getElementById('git-sync-note'),
       syncRow: document.getElementById('git-sync-row'),
       sync: document.getElementById('git-sync'),
       output: document.getElementById('git-output'),
@@ -53,6 +54,11 @@ export class GitPanel {
     this.els.push.addEventListener('click', () => this.run('push', 'Pushing…'));
     this.els.ignore.addEventListener('click', () => this.run('ignore-byproducts', 'Telling git…'));
     this.els.sync.addEventListener('change', () => this.setSync(this.els.sync.value));
+    // Set in Settings; said here, where pulling and pushing are.
+    this.els.syncNote.addEventListener('click', () => {
+      this.toggle(false);
+      this.onSettings?.();
+    });
 
     // Click-away and Escape, but never while a git command is in flight.
     document.addEventListener('click', (event) => {
@@ -139,6 +145,13 @@ export class GitPanel {
     const sync = s.sync || 'off';
     this.els.syncRow.hidden = !s.upstream;
     if (document.activeElement !== this.els.sync) this.els.sync.value = sync;
+    document.getElementById('settings-git-section').hidden = !s.upstream;
+    this.els.syncNote.hidden = !s.upstream;
+    this.els.syncNote.textContent = {
+      off: 'Not kept in step: you pull and push. Change\u2026',
+      pull: `New commits on ${s.upstream} are pulled by themselves. Change\u2026`,
+      both: `Kept in step with ${s.upstream}, both ways. Change\u2026`,
+    }[sync];
     this.els.pill.classList.toggle('synced', sync !== 'off' && Boolean(s.upstream));
     if (sync !== 'off' && s.upstream) {
       this.els.pill.title += sync === 'both'

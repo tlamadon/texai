@@ -50,11 +50,87 @@ button.ghost { background: transparent; }
 
 /* ---------------- app shell ---------------- */
 
+/* The window: its own bar, and under it the panes side by side. */
+.shell {
+  position: relative;   /* the git panel hangs off the window's bar */
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  overflow: hidden;
+}
+
+/* The window's bar: which project this is, where it stands with git, how
+   much of it is on screen, and what there is to set. It is the whole
+   window's, and so runs its whole width; what acts on the page is on the
+   page's own bar (.toolbar), and what acts on the conversation on the
+   panel's. One row, a little slimmer than those. */
+.app-bar {
+  container: app-bar / inline-size;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 4px 12px;
+  background: var(--bg);
+  border-bottom: 1px solid var(--panel-border);
+  flex: none;
+  font-size: 12.5px;
+}
+.app-bar > * { flex: none; white-space: nowrap; }
+.app-bar > .spacer { flex: 1 1 0; min-width: 0; }
+.app-bar button,
+.app-bar a.icon { padding-top: 2px; padding-bottom: 2px; }
+.app-bar > .pdf-name {
+  flex: 0 1 auto;
+  min-width: 0;
+  color: var(--muted);
+  max-width: 40ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.layout-wrap { position: relative; display: flex; }
+.layout-button { display: flex; align-items: center; gap: 6px; color: var(--muted); }
+.layout-button.on,
+.layout-button:hover:not(:disabled) { color: var(--fg); }
+.layout-button svg { flex: none; }
+.layout-menu { min-width: 250px; z-index: 80; }
+@container app-bar (max-width: 620px) {
+  .app-bar > .brand,
+  .app-bar #layout-label { display: none; }
+}
+@container app-bar (max-width: 460px) {
+  .app-bar { gap: 6px; padding-left: 8px; padding-right: 8px; }
+  .app-bar #git-branch,
+  .app-bar > .conn { display: none; }
+}
+
 .app {
   display: grid;
   grid-template-columns: minmax(320px, 1fr) 4px var(--chat-width);
-  height: 100%;
+  flex: 1;
+  min-height: 0;
   overflow: hidden;
+}
+
+/* All three: the source has a column of its own beside the chat, where it is
+   otherwise one of the panel's tabs. The panel is then two columns wide: the
+   source from top to bottom, and beside it what the panel always had. */
+.app.trio { grid-template-columns: minmax(320px, 1fr) 4px var(--trio-width, 60vw); }
+.app.trio > .chat-pane {
+  display: grid;
+  grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
+  grid-template-rows: auto minmax(0, 1fr) auto auto;
+}
+.app.trio > .chat-pane > * { grid-column: 2; min-width: 0; }
+.app.trio > .chat-pane > .chat-header { grid-row: 1; }
+.app.trio > .chat-pane > .messages,
+.app.trio > .chat-pane > .transcript,
+.app.trio > .chat-pane > .peek-pane { grid-row: 2; }
+.app.trio > .chat-pane > .agent-account { grid-row: 3; }
+.app.trio > .chat-pane > .composer { grid-row: 4; }
+.app.trio > .chat-pane > .editor-pane {
+  grid-column: 1;
+  grid-row: 1 / -1;
+  border-right: 1px solid var(--panel-border);
 }
 
 /* min-height: 0 is load-bearing. Without it the scrolling children below refuse
@@ -121,14 +197,6 @@ button.update-pill:hover:not(:disabled) {
 }
 button.update-pill:hover:not(:disabled) { background: rgba(63, 185, 80, 0.15); }
 
-.toolbar > .pdf-name {
-  flex: 0 1 auto;
-  min-width: 0;
-  color: var(--muted);
-  max-width: 24ch;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
 
 .group { display: flex; align-items: center; gap: 6px; }
 .readout { color: var(--muted); min-width: 4ch; text-align: center; }
@@ -253,25 +321,18 @@ button.update-pill:hover:not(:disabled) { background: rgba(63, 185, 80, 0.15); }
 /* The page's pane is what narrows — the window may be wide and the chat wider
    still — so these answer to it rather than to the viewport. */
 .canvas-pane { container: canvas / inline-size; }
-@container canvas (max-width: 920px) {
-  .toolbar > .brand,
-  .toolbar > .pdf-name { display: none; }
-}
-@container canvas (max-width: 800px) {
+@container canvas (max-width: 790px) {
   .toolbar > #download-pdf,
   .toolbar #zoom-fit,
   .toolbar #zoom-level { display: none; }
 }
 /* Narrower still: zooming keeps its keys (Cmd/Ctrl +/-), and the branch name
    is in the git panel. */
-@container canvas (max-width: 780px) {
-  .toolbar > .group,
-  .toolbar #git-branch { display: none; }
+@container canvas (max-width: 640px) {
+  .toolbar > .group { display: none; }
 }
 /* Pick took a place in the row, so what can be done without goes sooner. */
-@container canvas (max-width: 520px) {
-  .toolbar > .conn,
-  .toolbar > .update-pill,
+@container canvas (max-width: 400px) {
   .toolbar > #contents-toggle { display: none; }
 }
 
@@ -756,6 +817,20 @@ kbd {
   flex: none;
 }
 
+/* A header short of room gives things up in order, and whole: squeezed, the
+   conversation button shrank to nothing and its caret spilled out under Stop.
+   First "working" keeps its dot and loses its word. Then, while the agent
+   is at work, Stop takes the place of the conversation button, which cannot
+   be used then anyway. Last, the button keeps its caret and loses its name. */
+.chat-header { container: chat-header / inline-size; }
+@container chat-header (max-width: 480px) {
+  .chat-header .agent-status.busy { font-size: 0; gap: 0; }
+  .chat-header:has(#interrupt:not([hidden])) .session-wrap { display: none; }
+}
+@container chat-header (max-width: 350px) {
+  .chat-header .session-label { display: none; }
+}
+
 .tabs { display: flex; gap: 2px; flex: none; }
 .chat-header > .spacer { min-width: 0; }
 .chat-header > #interrupt { flex: none; }
@@ -816,6 +891,7 @@ kbd {
 }
 .agent-status::before {
   content: "";
+  flex: none;
   width: 7px;
   height: 7px;
   border-radius: 50%;
@@ -1126,6 +1202,38 @@ kbd {
   text-transform: uppercase;
   letter-spacing: 0.04em;
 }
+/* The ring that says how full the agent's context is (see context.js). Its
+   menu opens upwards, as the model's does. */
+.context-wrap { position: relative; display: flex; }
+.context-wrap[hidden] { display: none; }
+.context-ring { display: flex; padding: 4px; border-color: transparent; }
+.context-ring.on,
+.context-ring:hover:not(:disabled) { border-color: var(--panel-border); }
+.context-track { fill: none; stroke: #4a515c; stroke-width: 2.2; }
+.context-used { fill: none; stroke: var(--muted); stroke-width: 2.2; stroke-linecap: round; }
+.context-ring[data-tone="warn"] .context-used { stroke: var(--warn); }
+.context-ring[data-tone="full"] .context-used { stroke: var(--err); }
+.context-wrap .context-menu {
+  top: auto;
+  bottom: calc(100% + 5px);
+  left: 0;
+  right: auto;
+  width: 300px;
+  padding: 8px 10px 10px;
+  white-space: normal;
+}
+.context-menu .menu-label {
+  color: var(--muted);
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+}
+.context-says { margin: 2px 0 6px; font-weight: 600; }
+.context-about { margin: 0 0 6px; color: var(--muted); font-size: 12px; }
+.context-problem { margin: 0 0 6px; color: #ffb4ae; font-size: 12px; }
+.context-actions { margin: 8px 0 0; }
+
 .composer-actions .hint { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 .hint { color: var(--muted); font-size: 11.5px; }
 
@@ -2333,9 +2441,9 @@ button.icon.on { color: var(--accent); border-color: var(--accent); }
 
 .git-panel {
   position: absolute;
-  top: 44px;
+  top: 34px;   /* under the window's bar, which its pill is on */
   right: 12px;
-  z-index: 40;
+  z-index: 75;
   width: 340px;
   max-height: calc(100% - 64px);
   display: flex;
@@ -2425,6 +2533,175 @@ button.icon.on { color: var(--accent); border-color: var(--accent); }
   border-radius: 5px;
 }
 .git-pill.synced .git-icon { color: var(--ok); }
+
+/* How the project is kept in step, said where pulling and pushing are; set in Settings. */
+.git-sync-note {
+  display: block;
+  width: 100%;
+  padding: 2px 0;
+  font-size: 11.5px;
+  text-align: left;
+  color: var(--muted);
+  background: transparent;
+  border: 0;
+}
+.git-sync-note:hover:not(:disabled) { color: var(--accent); background: transparent; }
+.git-sync-note[hidden] { display: none; }
+
+/* ---------------- what is waiting, and the files, in the side panel ---------------- */
+
+/* The count of what is waiting, on the button that opens the panel. */
+#contents-toggle { position: relative; }
+.waiting-count {
+  position: absolute;
+  top: -5px;
+  right: -6px;
+  min-width: 14px;
+  padding: 0 3px;
+  border-radius: 999px;
+  background: var(--accent);
+  color: #fff;
+  font: 700 9.5px/14px -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+  text-align: center;
+  pointer-events: none;
+}
+.waiting-count[hidden] { display: none; }
+.waiting { flex: none; border-bottom: 1px solid var(--panel-border); padding-bottom: 4px; }
+.waiting-head { border-bottom: 0; color: var(--accent); }
+.waiting-row {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  width: 100%;
+  padding: 4px 8px;
+  text-align: left;
+  white-space: normal;
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  font-size: 12px;
+}
+.waiting-row:hover:not(:disabled) { background: #363c45; }
+.waiting-what { flex: 1; min-width: 0; }
+.waiting-where {
+  display: block;
+  color: var(--muted);
+  font: 10.5px ui-monospace, SFMono-Regular, Menlo, monospace;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.waiting-act { flex: none; color: var(--accent); font-size: 11px; }
+
+.side-files { flex: none; max-height: 40%; overflow-y: auto; border-top: 1px solid var(--panel-border); }
+.side-files > summary { cursor: pointer; border-bottom: 0; list-style-position: inside; }
+.side-files[open] > summary { border-bottom: 1px solid var(--panel-border); }
+.side-files-list button {
+  display: block;
+  width: 100%;
+  padding: 3px 8px 3px 18px;
+  text-align: left;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  font: 11.5px ui-monospace, SFMono-Regular, Menlo, monospace;
+  color: var(--fg);
+}
+.side-files-list button:hover:not(:disabled) { background: #363c45; }
+.side-files-list button.root { font-weight: 700; }
+
+/* ---------------- settings ---------------- */
+
+.settings {
+  width: min(560px, calc(100vw - 24px));
+  max-height: min(720px, calc(100vh - 24px));
+  padding: 0;
+  color: var(--fg);
+  background: var(--panel);
+  border: 1px solid var(--panel-border);
+  border-radius: 10px;
+  box-shadow: 0 12px 40px rgba(0, 0, 0, 0.55);
+}
+.settings[open] { display: flex; flex-direction: column; }
+.settings::backdrop { background: rgba(0, 0, 0, 0.5); }
+.settings-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--panel-border);
+  flex: none;
+}
+.settings-head h2 { margin: 0; font-size: 16px; font-weight: 600; }
+.settings-head button { font-size: 18px; line-height: 1; }
+.settings-body { overflow-y: auto; padding: 4px 16px 16px; }
+.settings section { padding: 12px 0 10px; border-bottom: 1px solid var(--panel-border); }
+.settings section:last-child { border-bottom: 0; padding-bottom: 0; }
+.settings h3 {
+  margin: 0 0 8px;
+  color: var(--muted);
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+}
+.setting-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  margin: 6px 0;
+  font-size: 13px;
+  color: var(--fg);
+}
+.setting-row select,
+.settings .git-sync select {
+  flex: none;
+  max-width: 55%;
+  padding: 3px 6px;
+  font: inherit;
+  color: var(--fg);
+  background: var(--panel-2);
+  border: 1px solid var(--panel-border);
+  border-radius: 5px;
+}
+.setting-note { display: block; margin: 4px 0 0; color: var(--muted); font-size: 11.5px; white-space: normal; }
+.setting-note .link { padding: 0; border: 0; background: none; color: var(--accent); font: inherit; }
+/* On or off, said by a switch at the end of the row. */
+.setting-switch {
+  position: relative;
+  display: block;
+  width: 100%;
+  margin: 2px 0;
+  padding: 6px 48px 6px 0;
+  text-align: left;
+  white-space: normal;
+  background: transparent;
+  border: 0;
+  border-radius: 6px;
+}
+.setting-switch:hover:not(:disabled) { background: transparent; }
+.setting-switch::before,
+.setting-switch::after {
+  content: "";
+  position: absolute;
+  top: 8px;
+  border-radius: 999px;
+  transition: background 0.12s, left 0.12s;
+}
+.setting-switch::before { right: 0; width: 30px; height: 16px; background: #4a515c; }
+.setting-switch::after { right: 16px; width: 12px; height: 12px; margin-top: 2px; background: #c9d1d9; }
+.setting-switch[aria-pressed="true"]::before { background: var(--accent); }
+.setting-switch[aria-pressed="true"]::after { right: 2px; background: #fff; }
+.setting-facts { display: grid; grid-template-columns: auto 1fr; gap: 3px 14px; margin: 0; font-size: 12px; }
+.setting-facts dt { color: var(--muted); }
+.setting-facts dd { margin: 0; overflow-wrap: anywhere; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11.5px; }
+@media (prefers-reduced-motion: reduce) {
+  .setting-switch::before, .setting-switch::after { transition: none; }
+}
 
 /* Offered when a build's by-products are among what is uncommitted. */
 .git-ignore {
@@ -2598,7 +2875,7 @@ button.icon.on { color: var(--accent); border-color: var(--accent); }
 /* ---------------- which conversation ----------------
    The header names the agent conversation the panel is talking to; its menu
    lists the others saved for this project (see sessions.js). */
-.session-wrap { position: relative; display: flex; min-width: 0; }
+.session-wrap { position: relative; display: flex; flex: 0 1 auto; min-width: 0; }
 
 .session-button {
   display: flex;
@@ -2606,6 +2883,7 @@ button.icon.on { color: var(--accent); border-color: var(--accent); }
   gap: 5px;
   min-width: 0;
   max-width: 220px;
+  overflow: hidden;
   color: var(--muted);
   font-size: 12px;
 }
