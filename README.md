@@ -1453,6 +1453,12 @@ committed until you press Commit again, and you can rewrite the message first.
 **Pull** is `git pull --rebase`; **Push** publishes, setting an upstream if the
 branch has none and there is only one remote to mean.
 
+**When the remote gets ahead**, the page says so by itself: a co-author
+pushed, or someone typed in Overleaf. While a page is open, texai fetches
+from the remote once a minute; when there is something new, a note says how
+many commits, and the pill carries a green `↓2` until they are pulled.
+Nothing is pulled for you: what arrives is yours to bring in, with **Pull**.
+
 Everything is scoped to `--root` with an explicit pathspec. If your paper is a
 subdirectory of a bigger repository, the panel says so, and a commit made here
 takes only files under the root — work you staged elsewhere in that repository
@@ -1525,6 +1531,18 @@ in two tabs with the agent at work in both.
   is under that directory can be made one: the page may be reached from
   another machine, and must not be a way to point the agent at any directory
   you can read.
+- **From Overleaf** clones a project and opens it. Paste the address of the
+  project's page (`https://www.overleaf.com/project/…`), give it a name, which
+  is also the folder it is cloned into under the server's directory, and a git
+  token, made in Overleaf under *Account settings*, *Git integration*. The
+  token is asked for once: it is kept for the machine in
+  `~/.config/texai/overleaf-credentials` (mode 600, in the format of git's own
+  credential store), never in the project, and the clone is set to look there,
+  so **Pull** and **Push** in the workspace's git panel go to Overleaf and
+  back without asking again. Git access is part of Overleaf's paid plans: the
+  project's owner needs one, and Overleaf refuses otherwise. Overleaf has one
+  branch and no others. Only Overleaf is cloned from this way; a project on
+  another git host is cloned in a terminal and opened with **New workspace**.
 - **Each has its own conversation**, and carries on the one it had last. A
   workspace come back to from another browser, or after the server restarts,
   is where it was left; **Which conversation** still switches or starts anew.
@@ -1666,6 +1684,10 @@ absent.
   `TEXAI_TOKEN`) and is asked for as soon as it is given a name or an address
   beyond loopback. Eight wrong tokens in five minutes stop the sign-in page
   answering for a while.
+- **From Overleaf** runs `git clone` on an address made from the project's id
+  alone, always at `git.overleaf.com`, and into a new folder directly under
+  the server's directory. The token never appears on a command line or in the
+  project.
 - A workspace can only be made of what is under the directory `texai serve`
   was started on, links resolved first; the directory picker shows nothing
   above it.
@@ -1771,6 +1793,7 @@ src/texai/
   account.py      Claude's own sign-in: where it stands, and making a new one from the page
   workspaces.py   `texai serve`: the list of workspaces, and what may be made one
   hub.py          `texai serve`: one application per workspace, behind one door
+  overleaf.py     `texai serve`: a project cloned from Overleaf, and where its token is kept
   signin.py       the page that asks for the access token, once per device
   discover.py     working out the project from the one file you name
   demo.py         the two demo documents, copied out for --demo
@@ -1903,7 +1926,8 @@ src/texai/
   where you were, the page and the open file, carried from one device to the
   next; a page for a workspace's build and agent settings; stopping a
   workspace nobody has looked at for a while; and making one by cloning a
-  repository, which is what a server in a container would start from.
+  repository from somewhere other than Overleaf, which is what a server in a
+  container would start from.
 - **More for a small screen.** `texai serve` behind `tailscale serve` gets the
   page to a phone over HTTPS. Picking a run of several sentences, and a
   slide-at-a-time view, would suit a small screen too.

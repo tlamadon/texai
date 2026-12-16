@@ -361,6 +361,20 @@ class WorkspaceCreate(BaseModel):
     document: str | None = Field(default=None, max_length=255)
 
 
+class WorkspaceFromOverleaf(BaseModel):
+    """A project on Overleaf to clone under the server's directory and make a
+    workspace of (see texai.overleaf)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    # The address of its page, its git address, or its id.
+    project: str = Field(min_length=1, max_length=400)
+    # What the workspace, and the directory it is cloned into, are called.
+    name: str = Field(default="", max_length=200)
+    # Overleaf's git token; left out to use the one kept from last time.
+    token: str = Field(default="", max_length=400)
+
+
 class WorkspaceExample(BaseModel):
     """One of texai's own documents, to try it on: a paper or a deck of slides."""
 

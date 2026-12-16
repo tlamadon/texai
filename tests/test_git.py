@@ -369,3 +369,46 @@ def test_fetch_without_a_remote_does_nothing(config: AppConfig):
 def test_fetch_survives_an_unreachable_remote(config: AppConfig, workspace: Path):
     run("git", "remote", "add", "origin", "https://example.invalid/nope.git", cwd=workspace)
     assert G.fetch_remote(config, force=True) is False  # reported, never raised
+
+
+# ------------------------------------------------- the remote getting ahead
+
+
+def test_a_push_to_the_remote_is_noticed_once(tmp_path: Path):
+    """A co-author pushes (or someone types in Overleaf): the watch says so,
+    with how far behind that leaves this clone, and does not say it twice."""
+    remote = tmp_path / "remote.git"
+    init_bare(remote, tmp_path)
+    mine, theirs = tmp_path / "mine", tmp_path / "theirs"
+    for clone in (mine, theirs):
+        run("git", "clone", "-q", str(remote), str(clone), cwd=tmp_path)
+        init_repo(clone)
+    (mine / "main.tex").write_text("\\documentclass{article}\n")
+    (mine / "main.pdf").write_bytes(b"%PDF-1.4\n")
+    run("git", "add", "-A", cwd=mine)
+    run("git", "commit", "-qm", "initial", cwd=mine)
+    run("git", "push", "-q", "-u", "origin", "main", cwd=mine)
+    run("git", "pull", "-q", "origin", "main", cwd=theirs)
+
+    watch = G.RemoteWatch(AppConfig.create(mine, mine / "main.pdf"))
+    assert watch.check() is None  # nothing has moved
+
+    for n in (1, 2):
+        (theirs / "main.tex").write_text(f"\\documentclass{{article}}\n% {n}\n")
+        run("git", "commit", "-qam", f"theirs {n}", cwd=theirs)
+    run("git", "push", "-q", "origin", "main", cwd=theirs)
+
+    moved = watch.check()
+    assert moved is not None and moved.behind == 2 and moved.upstream == "origin/main"
+    assert watch.check() is None  # said once
+
+    # Pulled here: where that left it is known, and is not news either.
+    G.pull_rebase(watch.config)
+    watch.seen(0)
+    assert watch.check() is None
+    # And a clone with no remote at all is simply never behind.
+    alone = tmp_path / "alone"
+    alone.mkdir()
+    init_repo(alone)
+    (alone / "main.pdf").write_bytes(b"%PDF-1.4\n")
+    assert G.RemoteWatch(AppConfig.create(alone, alone / "main.pdf")).check() is None

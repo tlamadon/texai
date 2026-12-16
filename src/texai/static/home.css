@@ -58,6 +58,7 @@ body.home { font-size: 14px; }
 .home-examples .link:hover { text-decoration: underline; }
 .home-examples .link:disabled { opacity: 0.6; cursor: default; }
 .home-head button { flex: none; padding: 7px 14px; }
+.home-make { flex: none; display: flex; gap: 8px; }
 
 .home-find {
   width: 100%;
@@ -277,11 +278,39 @@ body.home { font-size: 14px; }
 .picker-row .already a { color: var(--accent); }
 .picker-note { padding: 14px 8px; color: var(--muted); }
 
+/* ---------------- one from Overleaf ---------------- */
+
+.overleaf .field { display: block; margin-top: 10px; }
+.overleaf .field > span { display: block; margin-bottom: 4px; font-weight: 600; }
+.overleaf .field input {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 6px 8px;
+  font: inherit;
+  color: var(--fg);
+  background: var(--panel-2);
+  border: 1px solid var(--panel-border);
+  border-radius: 5px;
+}
+.overleaf .field input:focus { outline: none; border-color: var(--accent); }
+.overleaf .field small { display: block; margin-top: 4px; color: var(--muted); }
+.overleaf .field small a { color: var(--accent); }
+.overleaf-foot {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 12px;
+  margin-top: 16px;
+}
+.overleaf-busy { color: var(--muted); }
+.overleaf-busy[hidden] { display: none; }
+
 /* ---------------- a phone ---------------- */
 
 @media (max-width: 560px) {
   .home-main { padding: 18px 12px 48px; }
   .home-head { align-items: center; }
+  .home-make { flex-direction: column-reverse; }
   .home-lede { display: none; }
   .cards { grid-template-columns: 1fr; }
 }

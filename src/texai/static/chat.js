@@ -76,6 +76,7 @@ export class ChatPanel {
     this.onAgentEntry = null; // (turnId, entry) for each step of a running turn
     this.onBuild = null; // (event) when a turn's build starts or finishes
     this.onChangesUpdated = null;
+    this.onGitChanged = null;   // git moved: here, in another window, or at the remote
     this.onGoTo = null;      // click a file:line reference
     this.onEdit = null;      // open a marked passage in the editor
     this.onNavigate = null;  // the agent moved the view itself
@@ -492,6 +493,10 @@ export class ChatPanel {
         this._appendTurnRule(event.turn);
         this._setBusy(false);
         this.onTurnFinished?.(event.turn);
+        break;
+      case 'git_changed':
+        // A commit, pull or push in another window, or the remote moving.
+        this.onGitChanged?.(event);
         break;
       case 'agent_settings':
         // Chosen here or in another window: the button says what is in use.

@@ -27,6 +27,7 @@ __all__ = [
     "GitStatus",
     "probe",
     "fetch_remote",
+    "RemoteWatch",
     "scoped_diff",
     "commit",
     "pull_rebase",
@@ -294,6 +295,38 @@ def fetch_remote(config: AppConfig, *, force: bool = False) -> bool:
         config, ["fetch", "--quiet"], timeout=FETCH_TIMEOUT, network=True
     )
     return result.returncode == 0
+
+
+class RemoteWatch:
+    """Notices when the remote has moved: a co-author pushed, or someone
+    typed in Overleaf, and the branch here is now further behind (or, after a
+    pull elsewhere, less far).
+
+    Nothing tells a clone that its remote changed; it has to ask. So this is
+    asked on a timer by whoever holds it (see texai.server), and answers only
+    when the number of commits to pull is not what it was the last time.
+    """
+
+    def __init__(self, config: AppConfig) -> None:
+        self.config = config
+        self.behind = 0
+
+    def check(self) -> GitStatus | None:
+        """Fetch, and the status if what there is to pull has changed."""
+        try:
+            if not fetch_remote(self.config, force=True):
+                return None  # no remote, or it could not be reached this time
+            status = probe(self.config)
+        except GitError:
+            return None
+        if not status.repo or status.behind == self.behind:
+            return None
+        self.behind = status.behind
+        return status
+
+    def seen(self, behind: int) -> None:
+        """What a pull or a push here left: not news the next time."""
+        self.behind = behind
 
 
 def scoped_diff(config: AppConfig, max_chars: int = 12000) -> str:

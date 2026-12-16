@@ -18,6 +18,7 @@ export class GitPanel {
       branch: document.getElementById('git-branch'),
       count: document.getElementById('git-count'),
       ahead: document.getElementById('git-ahead'),
+      behind: document.getElementById('git-behind'),
       panel: document.getElementById('git-panel'),
       where: document.getElementById('git-where'),
       files: document.getElementById('git-files'),
@@ -33,6 +34,8 @@ export class GitPanel {
     };
 
     this.status = null;
+    // How far behind the remote the last look found it: more than that is news.
+    this.behindSeen = 0;
     this.busy = false;
     this.open = false;
     this._wire();
@@ -102,7 +105,19 @@ export class GitPanel {
     this.els.count.classList.toggle('conflict', s.conflicted);
     this.els.ahead.textContent = `↑${s.ahead}`;
     this.els.ahead.hidden = s.ahead === 0;
+    this.els.behind.textContent = `↓${s.behind}`;
+    this.els.behind.hidden = s.behind === 0;
     this.els.pill.title = this._pillTitle(s);
+    if (s.behind > this.behindSeen) {
+      // Said once, when it happens; the pill goes on saying it after.
+      const news = s.behind - this.behindSeen;
+      showToast(
+        `${news} new commit${news === 1 ? '' : 's'} on ${s.upstream || 'the remote'}. ` +
+          `Pull to bring ${news === 1 ? 'it' : 'them'} in.`,
+        { timeout: 8000 }
+      );
+    }
+    this.behindSeen = s.behind;
 
     this.els.where.textContent = this._where(s);
     this._renderFiles(s);

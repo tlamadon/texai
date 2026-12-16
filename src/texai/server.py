@@ -54,7 +54,7 @@ from .events import EventBus, sse_stream
 from .freshness import POLL_SECONDS, Freshness
 from .git import GitError
 from .git import commit as git_commit
-from .git import fetch_remote
+from .git import FETCH_INTERVAL, RemoteWatch, fetch_remote
 from .git import probe as git_probe
 from .git import pull_rebase as git_pull_rebase
 from .git import push as git_push
@@ -267,6 +267,25 @@ def create_app(
                 summary=result.summary() if result else "No build command configured.",
             )
 
+    remote = RemoteWatch(config)
+
+    async def watch_remote() -> None:
+        """Tell the open pages when the remote gets ahead: a co-author's push,
+        or an edit made in Overleaf. Asked of the remote once a minute, and
+        only while a page is open to be told; never across a git operation
+        started here, which says where things stand for itself."""
+        while True:
+            await asyncio.sleep(FETCH_INTERVAL)
+            if bus.subscriber_count == 0 or git_lock.locked():
+                continue
+            status = await asyncio.to_thread(remote.check)
+            if status is not None:
+                bus.publish(
+                    "git_changed",
+                    action="remote",
+                    **{k: v for k, v in status.as_dict().items() if k != "files"},
+                )
+
     @asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
         async with AsyncExitStack() as stack:
@@ -276,7 +295,10 @@ def create_app(
             watcher = asyncio.create_task(stay_fresh()) if keep_fresh else None
             # Only for a server someone is using: tests start no runtime.
             learner = asyncio.create_task(learn_models()) if keep_fresh else None
+            remote_watcher = asyncio.create_task(watch_remote()) if keep_fresh else None
             yield
+            if remote_watcher is not None:
+                remote_watcher.cancel()
             if watcher is not None:
                 watcher.cancel()
             if learner is not None:
@@ -903,6 +925,7 @@ def create_app(
             except GitError as exc:
                 raise _error(409, "git_failed", str(exc)) from exc
         status = await _git_status()
+        remote.seen(int(status.get("behind") or 0))
         bus.publish("git_changed", action=event, **{k: v for k, v in status.items() if k != "files"})
         return {"ok": True, **result, "status": status}
 

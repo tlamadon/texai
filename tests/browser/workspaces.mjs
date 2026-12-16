@@ -126,6 +126,37 @@ check('it names the directory it serves', empty.base === 'papers', empty.base);
 check('the list page scrolls, unlike the page of a document', empty.scrolls !== 'hidden', empty.scrolls);
 await cdp.shot('01-empty');
 
+/* ---------------- one from Overleaf: the form, and a refusal ---------------- */
+
+// Nothing here reaches Overleaf: what is not one of its projects is refused
+// before git is run.
+await cdp.eval(`document.getElementById('from-overleaf').click()`);
+await cdp.eval(`(() => {
+  document.getElementById('overleaf-project').value = 'https://github.com/someone/paper';
+  document.getElementById('overleaf-name').value = 'paper';
+  document.getElementById('overleaf-token').value = 'a-token-of-some-kind';
+  document.getElementById('overleaf-form').requestSubmit();
+})()`);
+await cdp.until(`!document.getElementById('overleaf-problem').hidden`);
+const fromOverleaf = await cdp.json(`({
+  open: document.getElementById('overleaf').open,
+  base: document.getElementById('overleaf-base').textContent,
+  tokenAsked: document.getElementById('overleaf-token').required,
+  note: document.getElementById('overleaf-token-note').textContent,
+  problem: document.getElementById('overleaf-problem').textContent,
+  ready: !document.getElementById('overleaf-go').disabled,
+})`);
+console.log('from Overleaf:', fromOverleaf);
+check('a project from Overleaf is asked for with its token, the first time',
+  fromOverleaf.open && fromOverleaf.tokenAsked && fromOverleaf.note.includes('Account settings')
+    && fromOverleaf.base.endsWith('/papers'), JSON.stringify(fromOverleaf));
+check('what is not an Overleaf project is refused in the form, which can be tried again',
+  fromOverleaf.problem.includes('not an Overleaf project') && fromOverleaf.ready, fromOverleaf.problem);
+await cdp.shot('01b-overleaf');
+await cdp.eval(`document.getElementById('overleaf-close').click()`);
+// The refusal is the one answer of this run that is meant to be a 400.
+cdp.failures.length = 0;
+
 /* ---------------- making one by walking to it ---------------- */
 
 await cdp.eval(`document.getElementById('new-workspace').click()`);

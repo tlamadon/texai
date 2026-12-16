@@ -2275,7 +2275,8 @@ button.icon.on { color: var(--accent); border-color: var(--accent); }
 .git-pill.active { border-color: var(--accent); color: var(--accent); }
 
 .git-count,
-.git-ahead {
+.git-ahead,
+.git-behind {
   font-size: 11px;
   line-height: 1;
   padding: 2px 5px;
@@ -2286,6 +2287,8 @@ button.icon.on { color: var(--accent); border-color: var(--accent); }
 }
 .git-count.conflict { background: var(--err); color: #fff; }
 .git-ahead { background: var(--accent); color: #fff; }
+/* The remote is ahead: there is something to pull. */
+.git-behind { background: var(--ok); }
 
 .git-panel {
   position: absolute;

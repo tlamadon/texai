@@ -37,7 +37,7 @@ const els = {
   rows: document.getElementById('picker-list'),
 };
 
-let state = { base: '', baseName: '', workspaces: [] };
+let state = { base: '', baseName: '', overleafToken: false, workspaces: [] };
 // The card whose name is being typed over: left alone by the next refresh.
 let renaming = null;
 let loaded = false;
@@ -331,6 +331,101 @@ window.texaiPicked = async (path) => {
   }
 };
 
+/* ---------------- one from Overleaf ---------------- */
+
+// A project on Overleaf is cloned over git into a folder under the server's
+// directory, and that folder made a workspace. Overleaf asks git for a token
+// (made in its account settings); the server keeps it, so it is typed once.
+const overleaf = {
+  dialog: document.getElementById('overleaf'),
+  form: document.getElementById('overleaf-form'),
+  close: document.getElementById('overleaf-close'),
+  base: document.getElementById('overleaf-base'),
+  project: document.getElementById('overleaf-project'),
+  name: document.getElementById('overleaf-name'),
+  token: document.getElementById('overleaf-token'),
+  tokenNote: document.getElementById('overleaf-token-note'),
+  problem: document.getElementById('overleaf-problem'),
+  busy: document.getElementById('overleaf-busy'),
+  go: document.getElementById('overleaf-go'),
+};
+let cloning = false;
+
+function overleafProblem(message) {
+  overleaf.problem.textContent = message || '';
+  overleaf.problem.hidden = !message;
+}
+
+function overleafTokenNote() {
+  const settings = el('a', { href: 'https://www.overleaf.com/user/settings', target: '_blank',
+    rel: 'noopener' }, 'Account settings');
+  if (state.overleafToken) {
+    overleaf.token.required = false;
+    overleaf.token.placeholder = 'Kept on this server: leave empty to use it';
+    overleaf.tokenNote.replaceChildren('Paste a new one only if Overleaf refuses the one kept.');
+  } else {
+    overleaf.token.required = true;
+    overleaf.token.placeholder = '';
+    overleaf.tokenNote.replaceChildren('Make one in Overleaf under ', settings,
+      ', Git integration. It is kept on this server, so it is asked for once. Git access is ' +
+      'part of Overleaf\u2019s paid plans: the project\u2019s owner needs one.');
+  }
+}
+
+document.getElementById('from-overleaf').addEventListener('click', () => {
+  overleafProblem('');
+  overleaf.base.textContent = state.base;
+  overleafTokenNote();
+  overleaf.dialog.showModal();
+  overleaf.project.focus();
+});
+
+overleaf.close.addEventListener('click', () => { if (!cloning) overleaf.dialog.close(); });
+overleaf.dialog.addEventListener('click', (event) => {
+  if (event.target === overleaf.dialog && !cloning) overleaf.dialog.close();
+});
+// Escape, while a clone is on its way: it would go on without a word of how it ended.
+overleaf.dialog.addEventListener('cancel', (event) => { if (cloning) event.preventDefault(); });
+
+overleaf.form.addEventListener('submit', async (event) => {
+  event.preventDefault();
+  if (cloning) return;
+  cloning = true;
+  overleafProblem('');
+  overleaf.go.disabled = true;
+  overleaf.busy.hidden = false;
+  try {
+    const { workspace } = await postJSON('api/workspaces/overleaf', {
+      project: overleaf.project.value.trim(),
+      name: overleaf.name.value.trim(),
+      token: overleaf.token.value.trim(),
+    });
+    window.location.href = address(workspace.id);
+    return;
+  } catch (err) {
+    cloning = false;
+    if (err.code === 'several_documents' && err.detail.path) {
+      // Cloned, and holding more than one document: which, where a
+      // directory is picked.
+      overleaf.dialog.close();
+      els.picker.showModal();
+      await browse(err.detail.path);
+      problem('The project is cloned. It holds several documents: which one is the workspace?');
+    } else {
+      overleafProblem(err.message);
+      // The token went through, and is kept, whenever the refusal is not about it.
+      if (!['token_needed', 'overleaf_refused', 'bad_token'].includes(err.code)) refresh();
+      if (err.code === 'overleaf_refused' || err.code === 'token_needed') {
+        overleaf.token.required = true;
+        overleaf.token.focus();
+      }
+    }
+  } finally {
+    overleaf.go.disabled = false;
+    overleaf.busy.hidden = true;
+  }
+});
+
 // texai's own documents, to try it on: copied under the server's directory
 // the first time, and the same copy opened after.
 for (const button of document.querySelectorAll('[data-example]')) {
@@ -366,7 +461,7 @@ els.find.addEventListener('keydown', (event) => {
 
 refresh();
 setInterval(() => {
-  if (document.visibilityState === 'visible' && !els.picker.open) refresh();
+  if (document.visibilityState === 'visible' && !els.picker.open && !overleaf.dialog.open) refresh();
 }, POLL_MS);
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'visible') refresh();

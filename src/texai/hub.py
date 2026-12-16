@@ -44,7 +44,8 @@ from .agent_tools import TOOLS_MOUNT, TOOLS_PATH
 from .config import AppConfig
 from .events import EventBus
 from .demo import DemoError, place_demo
-from .models import WorkspaceChange, WorkspaceCreate, WorkspaceExample
+from .models import WorkspaceChange, WorkspaceCreate, WorkspaceExample, WorkspaceFromOverleaf
+from . import overleaf
 from .paths import PathOutsideRootError
 from .quick import QuickSession
 from .server import MANIFEST, NO_STORE, STATIC_DIR, RevalidatingStatic, create_app
@@ -468,6 +469,8 @@ def create_hub(hub: Hub) -> FastAPI:
             # Whether there is a token to sign out of.
             "signedIn": access.token is not None,
             "workspaces": [hub.describe(workspace) for workspace in registry.list()],
+            # Whether Overleaf's git token is kept, and need not be asked for.
+            "overleafToken": overleaf.has_token(registry.path.parent),
         }
 
     @app.get("/api/update")
@@ -517,6 +520,34 @@ def create_hub(hub: Hub) -> FastAPI:
             except WorkspaceError as exc:
                 if exc.code == "exists" and exc.extra.get("workspace"):
                     return registry.get(exc.extra["workspace"])
+                raise
+
+        return {"workspace": hub.describe(await asyncio.to_thread(make))}
+
+    @app.post("/api/workspaces/overleaf", status_code=201)
+    async def overleaf_workspace(body: WorkspaceFromOverleaf) -> dict[str, Any]:
+        """A project on Overleaf as a workspace: cloned into a directory of
+        its own under the server's, and opened from there."""
+
+        def make() -> Workspace:
+            folder = overleaf.clone(
+                registry.base, body.project, body.name, body.token, directory=registry.path.parent
+            )
+            where = registry.shown(folder)
+            try:
+                return registry.create(where, " ".join(body.name.split()) or None)
+            except WorkspaceError as exc:
+                # It is cloned all the same, and the page carries on from
+                # there: which document, where there are several.
+                exc.extra.setdefault("path", where)
+                if exc.code == "no_document":
+                    raise WorkspaceError(
+                        "no_document",
+                        f"The project is cloned into {where}, but no LaTeX document was "
+                        "found in it to open.",
+                        status=422,
+                        path=where,
+                    ) from exc
                 raise
 
         return {"workspace": hub.describe(await asyncio.to_thread(make))}

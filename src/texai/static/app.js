@@ -607,6 +607,10 @@ chat.onAnnotationsChanged = () => {
   editor.reload();
 };
 
+// The remote got ahead (a co-author pushed, or someone typed in Overleaf), or
+// git moved in another window: the pill says so without waiting for its turn.
+chat.onGitChanged = () => git.refresh();
+
 // Changes accumulate across turns until accepted, so any of these just means
 // "the pending set moved".
 chat.onChangesUpdated = () => {
