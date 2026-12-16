@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 import json
 import mimetypes
 import time
@@ -53,9 +54,12 @@ from .build import running_builds
 from .events import EventBus, sse_stream
 from .freshness import POLL_SECONDS, Freshness
 from .git import GitError
+from .git import summarize as git_summarize
+from .git import tip as git_tip
 from .git import commit as git_commit
 from .git import ignore_byproducts as git_ignore_byproducts
 from .gitaccess import GitAccess
+from .sync import BOTH, OFF, SYNC_INTERVAL, SyncSetting, settled as work_settled
 from .git import FETCH_INTERVAL, RemoteWatch, fetch_remote
 from .git import probe as git_probe
 from .git import pull_settling as git_pull_settling
@@ -63,6 +67,7 @@ from .git import push as git_push
 from .git import scoped_diff
 from .merge import merge3, normalize_newlines
 from .models import (
+    SyncMode,
     AgentSettings,
     ChatRequest,
     CommentRequest,
@@ -191,6 +196,9 @@ class RevalidatingStatic(StaticFiles):
         return response
 
 
+log = logging.getLogger(__name__)
+
+
 def _error(status: int, code: str, message: str) -> HTTPException:
     return HTTPException(status_code=status, detail={"error": code, "message": message})
 
@@ -222,6 +230,17 @@ def create_app(
     what the page is told of the workspace it is: its name, and the way back
     to the list. Asked each time, since a workspace can be renamed while open.
     """
+    # texai's own state is not the project's: git is told to leave it alone,
+    # by the directory itself, so that no Commit (and no project kept in step
+    # with Overleaf) ever sends conversations and snapshots to a co-author.
+    try:
+        config.state_dir.mkdir(parents=True, exist_ok=True)
+        keep_out = config.state_dir / ".gitignore"
+        if not keep_out.exists():
+            keep_out.write_text("# texai's working state: not part of the project.\n*\n", encoding="utf-8")
+    except OSError:
+        pass  # a project that cannot be written to is still one to read
+
     # An injected agent brings its own bus; everything must publish to the same one.
     bus = agent.bus if agent is not None else EventBus()
     agent_session = agent if agent is not None else AgentSession(config, bus)
@@ -281,13 +300,26 @@ def create_app(
 
     remote = RemoteWatch(config)
 
+    sync = SyncSetting(config)
+    nudge = asyncio.Event()
+
     async def watch_remote() -> None:
         """Tell the open pages when the remote gets ahead: a co-author's push,
         or an edit made in Overleaf. Asked of the remote once a minute, and
         only while a page is open to be told; never across a git operation
-        started here, which says where things stand for itself."""
+        started here, which says where things stand for itself.
+
+        Where the project is kept in step with its remote (see texai.sync),
+        it is asked twice as often, and what is found is acted on."""
         while True:
-            await asyncio.sleep(FETCH_INTERVAL)
+            # Until the next look; or at once, when the setting has just been changed.
+            try:
+                await asyncio.wait_for(
+                    nudge.wait(), FETCH_INTERVAL if sync.mode() == OFF else SYNC_INTERVAL
+                )
+            except asyncio.TimeoutError:
+                pass
+            nudge.clear()
             if bus.subscriber_count == 0 or git_lock.locked():
                 continue
             status = await asyncio.to_thread(remote.check)
@@ -297,6 +329,73 @@ def create_app(
                     action="remote",
                     **{k: v for k, v in status.as_dict().items() if k != "files"},
                 )
+            try:
+                await keep_in_step()
+            except Exception:  # noqa: BLE001 - the next look at the remote tries again
+                log.exception("Keeping in step with the remote failed")
+
+    # Where a pull or a push made unasked last failed: not tried again until
+    # there is something new to try it on.
+    stuck: dict[str, str] = {}
+
+    def said(action: str, note: str, failed: bool = False) -> None:
+        """Something done unasked is said on the page, once."""
+        bus.publish("git_changed", action=action, note=note, failed=failed)
+
+    async def keep_in_step() -> None:
+        """One step of keeping in step: pull what is new; then, where work is
+        sent too, commit what has settled and push it. Each is held back
+        while the agent is at work, and each is the same thing its button does."""
+        mode = sync.mode()
+        if mode == OFF or controller.busy or git_lock.locked():
+            return
+        status = await asyncio.to_thread(git_probe, config)
+        if not status.repo or not status.upstream or status.detached or status.conflicted:
+            return
+
+        if status.behind:
+            tip = await asyncio.to_thread(git_tip, config, "@{upstream}")
+            if stuck.get("pull") == tip:
+                return
+            try:
+                result = await pull_now()
+            except HTTPException as exc:
+                stuck["pull"] = tip
+                said("sync", f"Could not pull by itself: {_reason(exc)}", failed=True)
+                return
+            stuck.pop("pull", None)
+            n = status.behind
+            said("sync", result["output"] if result.get("conflicts")
+                 else f"Pulled {n} new commit{'' if n == 1 else 's'} from {status.upstream}.")
+            return  # sending waits for the next look: a merge may be under way
+
+        if mode != BOTH:
+            return
+        if status.dirty:
+            # What goes out has been seen, and is not still being written.
+            unseen = await asyncio.to_thread(controller.session_changes)
+            if any(change.get("turnId") for change in unseen):
+                return
+            if not work_settled(config, status):
+                return
+            try:
+                await _git_action(lambda: git_commit(config, git_summarize(status)), "commit")
+            except HTTPException:
+                return
+            status = await asyncio.to_thread(git_probe, config)
+        if status.ahead:
+            head = await asyncio.to_thread(git_tip, config, "HEAD")
+            if stuck.get("push") == head:
+                return
+            try:
+                await _git_action(lambda: git_push(config), "push")
+            except HTTPException as exc:
+                stuck["push"] = head
+                said("sync", f"Could not push by itself: {_reason(exc)}", failed=True)
+                return
+            stuck.pop("push", None)
+            n = status.ahead
+            said("sync", f"Pushed {n} commit{'' if n == 1 else 's'} to {status.upstream}.")
 
     @asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
@@ -328,6 +427,8 @@ def create_app(
         lifespan=lifespan,
     )
     app.state.config = config
+    # One step of keeping in step with the remote, for the tests to take.
+    app.state.keep_in_step = keep_in_step
     app.state.bus = bus
     app.state.agent = agent_session
     app.state.turns = controller
@@ -935,7 +1036,12 @@ def create_app(
     git_lock = asyncio.Lock()
 
     async def _git_status() -> dict[str, Any]:
-        return (await asyncio.to_thread(git_probe, config)).as_dict()
+        # With whether the project is kept in step with its remote, and how.
+        return {**(await asyncio.to_thread(git_probe, config)).as_dict(), "sync": sync.mode()}
+
+    def _reason(exc: HTTPException) -> str:
+        detail = exc.detail
+        return str(detail.get("message") if isinstance(detail, dict) else detail)
 
     async def _git_action(action: Callable[[], dict[str, Any]], event: str) -> dict[str, Any]:
         if git_lock.locked():
@@ -1003,6 +1109,30 @@ def create_app(
 
     @app.post("/api/git/pull")
     async def git_pull_route() -> dict[str, Any]:
+        return await pull_now()
+
+    @app.post("/api/git/sync")
+    async def git_sync_route(payload: SyncMode) -> dict[str, Any]:
+        """Keep the project in step with its remote: not at all, by pulling
+        what is new, or by sending what is done here as well."""
+        status = await asyncio.to_thread(git_probe, config)
+        if payload.mode != OFF and not (status.repo and status.upstream):
+            raise _error(409, "no_upstream", "There is no remote branch to keep in step with.")
+        if payload.mode == BOTH:
+            # What is sent by itself is the writing: never what a build left,
+            # nor the PDF it made, where git does not hold them already.
+            try:
+                await asyncio.to_thread(git_ignore_byproducts, config.root, (config.pdf_rel,))
+            except (GitError, ValueError):
+                pass
+        sync.set_mode(payload.mode)
+        stuck.clear()
+        nudge.set()  # looked at now, not in a minute
+        status_now = await _git_status()
+        bus.publish("git_changed", action="sync_mode", **{k: v for k, v in status_now.items() if k != "files"})
+        return {"ok": True, "status": status_now}
+
+    async def pull_now() -> dict[str, Any]:
         """Pull, settling here what the pulled work and the author's both
         changed (see texai.git.pull_settling), and have the agent merge the
         two versions where they can stand together."""

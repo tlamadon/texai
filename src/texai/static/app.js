@@ -609,7 +609,11 @@ chat.onAnnotationsChanged = () => {
 
 // The remote got ahead (a co-author pushed, or someone typed in Overleaf), or
 // git moved in another window: the pill says so without waiting for its turn.
-chat.onGitChanged = () => git.refresh();
+chat.onGitChanged = (event) => {
+  git.refresh();
+  // Something done unasked, by a project kept in step with its remote.
+  if (event?.note) showToast(event.note, { type: event.failed ? 'error' : 'info', timeout: 7000 });
+};
 
 // Changes accumulate across turns until accepted, so any of these just means
 // "the pending set moved".

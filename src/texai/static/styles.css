@@ -2404,6 +2404,28 @@ button.icon.on { color: var(--accent); border-color: var(--accent); }
 .git-buttons { display: flex; align-items: center; gap: 6px; }
 .git-buttons .spacer { flex: 1; }
 
+/* Keeping in step with the remote: off, pulling, or both ways. */
+.git-sync {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 10px;
+  font-size: 12px;
+  color: var(--muted);
+}
+.git-sync[hidden] { display: none; }
+.git-sync select {
+  flex: 1;
+  min-width: 0;
+  padding: 3px 6px;
+  font: inherit;
+  color: var(--fg);
+  background: var(--panel-2);
+  border: 1px solid var(--panel-border);
+  border-radius: 5px;
+}
+.git-pill.synced .git-icon { color: var(--ok); }
+
 /* Offered when a build's by-products are among what is uncommitted. */
 .git-ignore {
   display: block;

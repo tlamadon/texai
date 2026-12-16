@@ -35,6 +35,8 @@ __all__ = [
     "commit",
     "pull_rebase",
     "pull_settling",
+    "summarize",
+    "tip",
     "push",
 ]
 
@@ -682,6 +684,11 @@ def _pulled_from(config: AppConfig, upstream: str) -> str:
         if "overleaf.com" in url:
             return "Overleaf"
     return remote or "the remote"
+
+
+def tip(config: AppConfig, name: str) -> str:
+    """The commit a name stands for now (``HEAD``, ``@{upstream}``), or ""."""
+    return _run(config, ["rev-parse", "--verify", "--quiet", name]).stdout.strip()
 
 
 def _merge_in_progress(config: AppConfig) -> bool:

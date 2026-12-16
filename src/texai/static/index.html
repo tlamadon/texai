@@ -179,6 +179,16 @@
           <button id="git-push" type="button" class="ghost">Push</button>
         </div>
 
+        <label id="git-sync-row" class="git-sync" hidden
+               title="texai looks at the remote twice a minute while this page is open">
+          <span>Keep in step</span>
+          <select id="git-sync">
+            <option value="off">Off: I pull and push</option>
+            <option value="pull">Pull what is new, by itself</option>
+            <option value="both">Pull, and send my work too</option>
+          </select>
+        </label>
+
         <button id="git-ignore" type="button" class="git-ignore" hidden
                 title="Tells git, in this copy only (.git/info/exclude), to leave out what a LaTeX build writes: .aux, .log, .bbl, .synctex.gz and the like. No file is added to the project, and nothing is deleted."></button>
 

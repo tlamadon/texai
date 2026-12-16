@@ -31,6 +31,8 @@ export class GitPanel {
       pull: document.getElementById('git-pull'),
       push: document.getElementById('git-push'),
       ignore: document.getElementById('git-ignore'),
+      syncRow: document.getElementById('git-sync-row'),
+      sync: document.getElementById('git-sync'),
       output: document.getElementById('git-output'),
     };
 
@@ -50,6 +52,7 @@ export class GitPanel {
     this.els.pull.addEventListener('click', () => this.run('pull', 'Pulling…'));
     this.els.push.addEventListener('click', () => this.run('push', 'Pushing…'));
     this.els.ignore.addEventListener('click', () => this.run('ignore-byproducts', 'Telling git…'));
+    this.els.sync.addEventListener('change', () => this.setSync(this.els.sync.value));
 
     // Click-away and Escape, but never while a git command is in flight.
     document.addEventListener('click', (event) => {
@@ -110,7 +113,7 @@ export class GitPanel {
     this.els.behind.textContent = `↓${s.behind}`;
     this.els.behind.hidden = s.behind === 0;
     this.els.pill.title = this._pillTitle(s);
-    if (s.behind > this.behindSeen) {
+    if (s.behind > this.behindSeen && (s.sync || 'off') === 'off') {
       // Said once, when it happens; the pill goes on saying it after.
       const news = s.behind - this.behindSeen;
       showToast(
@@ -132,6 +135,16 @@ export class GitPanel {
     this.els.pull.title = s.upstream
       ? `Pull from ${s.upstream}, temporarily saving and restoring uncommitted changes`
       : 'This branch has no upstream to pull from.';
+    // Kept in step with the remote, and which way: said on the pill too.
+    const sync = s.sync || 'off';
+    this.els.syncRow.hidden = !s.upstream;
+    if (document.activeElement !== this.els.sync) this.els.sync.value = sync;
+    this.els.pill.classList.toggle('synced', sync !== 'off' && Boolean(s.upstream));
+    if (sync !== 'off' && s.upstream) {
+      this.els.pill.title += sync === 'both'
+        ? ` · kept in step with ${s.upstream}, both ways`
+        : ` · new commits on ${s.upstream} are pulled by themselves`;
+    }
     // What a build left beside the source: one press takes it out of the list.
     const left = s.byproducts || 0;
     this.els.ignore.hidden = left === 0;
@@ -276,6 +289,38 @@ export class GitPanel {
       this._setBusy(false);
       this._render();
     }
+  }
+
+  /* ---------------- keeping in step ---------------- */
+
+  async setSync(mode) {
+    const was = this.status?.sync || 'off';
+    if (mode === 'both') {
+      const sure = window.confirm(
+        'Send your work by itself?\n\n' +
+          `What you change here will be committed and pushed to ${this.status?.upstream || 'the remote'} ` +
+          'without asking, once the files have been left alone for a little while and none of the ' +
+          'agent\u2019s changes are waiting to be accepted. Your co-authors see it as it goes.\n\n' +
+          'What a LaTeX build leaves, and the PDF it makes, are left out of git from now on.'
+      );
+      if (!sure) {
+        this.els.sync.value = was;
+        return;
+      }
+    }
+    try {
+      const result = await postJSON('api/git/sync', { mode });
+      this.status = result.status;
+      showToast({
+        off: 'No longer kept in step: pull and push are yours again',
+        pull: 'New commits will be pulled as they arrive',
+        both: 'Kept in step both ways',
+      }[mode]);
+    } catch (err) {
+      this.els.sync.value = was;
+      this._setOutput(err.message || String(err), 'err');
+    }
+    this._render();
   }
 
   /* ---------------- state ---------------- */

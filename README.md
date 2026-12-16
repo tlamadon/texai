@@ -1559,6 +1559,34 @@ version is lost:
   one of you deleted) undoes the pull altogether, and the panel says which
   file it was.
 
+**Keeping in step with the remote.** With a co-author in Overleaf, pressing
+Pull every time the page says there is something new gets old. **Keep in
+step**, at the bottom of the panel, has texai do it, per project:
+
+- **Pull what is new, by itself.** While a page is open texai looks at the
+  remote twice a minute, and pulls what it finds, the way the button does:
+  your uncommitted work is carried across, and lines you both changed are
+  settled as above, the agent's merge included. A note on the page says what
+  came in. Sending your own work stays a Commit and a Push.
+- **Pull, and send my work too.** As well as that, what you change is
+  committed and pushed by itself, under a plain message that names the files.
+  Three things hold it back, since it puts work in front of other people: the
+  agent is not in the middle of a turn; none of its changes are waiting to be
+  accepted, so what goes out is what you have seen; and the files have been
+  left alone for 45 seconds, so a sentence is not sent half typed. Turning
+  this on tells git to leave out what a build writes, and the PDF it makes.
+- **What it will not do:** pull or push while the agent is at work, or with
+  no page open. A pull that cannot be made (see above) is said once, and
+  tried again when the remote next changes.
+
+"By itself" is as live as asking allows: nothing tells a clone that its
+remote has moved, Overleaf's least of all, so a change there shows here
+within about half a minute. A branch icon in green on the pill says the
+project is being kept in step.
+
+texai's own state, the `.texai` directory, is never part of this or of any
+commit: the directory carries a `.gitignore` of its own.
+
 **What a build leaves behind** (`.aux`, `.log`, `.bbl`, `.synctex.gz` and
 the rest) is not something to commit. When such files are among the
 uncommitted ones, the panel says how many and offers to leave them out of
@@ -1963,6 +1991,7 @@ src/texai/
   git.py          root-scoped status, commit, pull --rebase --autostash, push
   conflicts.py    two versions of the same lines after a pull: mine kept, theirs a proposal
   gitaccess.py    git as a tool for the agent: read freely, ask before a change
+  sync.py         keeping in step with the remote: pulling by itself, or both ways
   commitmsg.py    the agent's one-shot commit message, with a fallback
 
   static/         vanilla two-panel UI + vendored PDF.js, CodeMirror and KaTeX

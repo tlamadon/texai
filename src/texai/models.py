@@ -133,6 +133,14 @@ class WebMode(BaseModel):
     mode: str = Field(pattern="^(ask|always|never)$")
 
 
+class SyncMode(BaseModel):
+    """Whether a project is kept in step with its remote, and which way."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    mode: str = Field(pattern="^(off|pull|both)$")
+
+
 class PermissionAnswer(BaseModel):
     """The answer to something the agent asked leave for."""
 
