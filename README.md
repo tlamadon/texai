@@ -148,6 +148,57 @@ launcher (`packaging/`), which fetch the release from PyPI on first start, so th
 start needs the internet. TeX and Claude Code still have to be installed;
 `texai doctor` says what is missing, and Claude can be signed in from the page.
 
+### On NixOS
+
+The repository is a flake with two things in it. To try texai without
+installing anything:
+
+```bash
+nix run github:tlamadon/texai -- serve ~/papers
+```
+
+And a [home-manager](https://github.com/nix-community/home-manager) module
+that runs `texai serve` as a service of your own, started when you log in:
+
+```nix
+# flake.nix:  inputs.texai.url = "github:tlamadon/texai";
+{
+  imports = [ inputs.texai.homeManagerModules.default ];
+
+  services.texai = {
+    enable = true;
+    directory = "${config.home.homeDirectory}/papers";  # the default
+    # allowHosts = [ "mybox.tailnet-name.ts.net" ];     # reached from elsewhere
+    # texlive = pkgs.texliveFull;                       # default: texliveMedium
+  };
+}
+```
+
+- **It is the user's service**, so the documents, the access token in
+  `~/.config/texai` and the sign-in to Claude are yours. It also puts `texai`
+  on your PATH. To serve from boot, before anyone logs in:
+  `loginctl enable-linger $USER`.
+- **Updating stays a button.** Nix does not build texai. The package is the
+  launcher the Mac application uses (`packaging/launcher.sh`), with `uv`, git
+  and TeX Live beside it: it fetches the release from PyPI, and **Update** on
+  the page starts the next one in its place. So a new texai needs no pin
+  bumped and no rebuild; the other side of that is that your configuration
+  does not say which texai runs. `~/.local/state/texai/version` does.
+- **It runs in an FHS environment**, because what uv downloads is built for an
+  ordinary Linux: wheels with compiled parts, and the Claude runtime the agent
+  SDK carries. It works with or without `nix-ld`.
+- **`claude` has to be there**, as everywhere: texai asks for it by name. One
+  installed for your user (`home.packages = [ pkgs.claude-code ]`, which is
+  unfree, or Claude's own installer) is found; or name it in
+  `services.texai.extraPackages`. Sign in from the page, or put
+  `ANTHROPIC_API_KEY` or `CLAUDE_CODE_OAUTH_TOKEN` in a file outside the Nix
+  store and name it in `environmentFile`.
+- The other options are those of `texai serve`: `port`, `host`, `noToken`,
+  `agent`, `model`, `effort`, and `extraArgs` for the rest
+  (`nix/home-manager.nix` has them all).
+
+`journalctl --user -u texai` is its console.
+
 ### Turning on the agent
 
 The Claude Agent SDK comes with texai, whichever way you run it. The one thing
@@ -1874,6 +1925,10 @@ src/texai/
     markdown.js     the agent's replies, rendered, with the paper's math
     speech.js       dictation into any of the boxes, where the browser has it
 ```
+
+Outside the package: `packaging/` is the launcher and the Mac application;
+`flake.nix` and `nix/` are the same launcher for NixOS, and the home-manager
+module that runs it as a service.
 
 ## Not built yet
 
