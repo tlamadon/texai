@@ -312,6 +312,13 @@ button.update-pill:hover:not(:disabled) { background: rgba(63, 185, 80, 0.15); }
   scrollbar-gutter: stable;
   padding: 16px 0 48px;
   position: relative; /* the in-place editor is placed against it */
+  /* White behind the column of pages, as wide as they are (set by viewer.js)
+     and not scrolled with them. It is never seen while the pages are drawn:
+     they cover it, and the dark between them is theirs (see .page). It is
+     what shows through for the moment the view has moved faster than the
+     browser draws, where the dark of the window used to: a blank sheet, not
+     a black band. */
+  background: linear-gradient(#fff, #fff) var(--sheet-left, 0px) 0 / var(--sheet-width, 0px) 100% no-repeat;
 }
 
 
@@ -325,19 +332,22 @@ button.update-pill:hover:not(:disabled) { background: rgba(63, 185, 80, 0.15); }
 .page {
   position: relative;
   background: #fff;
-  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.5);
+  /* Its shadow, and the dark above and below it: the gaps between pages are
+     painted by the pages, over the white the container keeps behind them. */
+  box-shadow:
+    0 2px 10px rgba(0, 0, 0, 0.5),
+    0 -16px 0 var(--bg),
+    0 16px 0 var(--bg);
+}
+/* The room under the last page (the container's padding) is dark too. */
+.viewer .page:last-child {
+  box-shadow:
+    0 2px 10px rgba(0, 0, 0, 0.5),
+    0 -16px 0 var(--bg),
+    0 48px 0 var(--bg);
 }
 
-.page canvas { display: block; position: relative; }
-/* The small picture of a page, stretched over the sheet until the real one is
-   painted over it (see STANDIN_WIDTH_PX in viewer.js). */
-.page canvas.page-standin {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  pointer-events: none;
-}
+.page canvas { display: block; }
 /* A page painted after it was scrolled to: a short rise from the white sheet. */
 .page canvas.arriving { animation: page-arriving 110ms ease-out; }
 @keyframes page-arriving {
@@ -2741,7 +2751,10 @@ button.icon.on { color: var(--accent); border-color: var(--accent); }
   min-height: 0;
   overflow: auto;
   padding: 12px 0 32px;
-  background: var(--bg);
+  /* The white kept behind the pages, as in .viewer-container. */
+  background:
+    linear-gradient(#fff, #fff) var(--sheet-left, 0px) 0 / var(--sheet-width, 0px) 100% no-repeat,
+    var(--bg);
 }
 .peek-pdf .viewer { gap: 12px; }
 .page .peek-hits {

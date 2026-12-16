@@ -19,22 +19,15 @@ const SMALL_DEVICE = typeof matchMedia === 'function' && matchMedia('(pointer: c
 // alone, three screens' worth, every drag of the scrollbar landed on pages
 // that had to be painted again.
 const SHARP_BUDGET_PX = SMALL_DEVICE ? 24e6 : 64e6;
-// Every page keeps a small picture of itself, stretched over the sheet until
-// the sharp one is painted: a page scrolled to quickly, or after a zoom, shows
-// its text soft and then sharp, where it showed white and then text. As wide
-// as this many pixels in all allow, within limits: the sharper it is, the
-// less the change to the real one shows.
-const STANDIN_BUDGET_PX = SMALL_DEVICE ? 8e6 : 24e6;
-const STANDIN_MIN_WIDTH_PX = 200;
-const STANDIN_MAX_WIDTH_PX = 560;
-const STANDIN_MAX_PAGES = 400; // beyond this they would cost more than they give
-// Painting a page is done on the thread that also draws the scrolling. While
-// the view is moving faster than this (in window heights a second) no page
-// could be finished before it has gone by, and trying only starves the
-// scrolling: on a Mac the part of the window just scrolled into stayed
-// black. So painting waits until the view slows down or stops.
-const FAST_SCROLL_HEIGHTS_PER_S = 4;
-const SETTLE_MS = 50;
+// Painting pages around the reader, ahead of need, waits while the view is
+// moving and takes up again this long after it stops. The page in the window
+// never waits.
+//
+// A page not yet painted is a white sheet. For two releases it showed a small
+// picture of itself, stretched: read as a blur going by, liked less than the
+// blank, and a canvas more for every page of the document to be carried
+// through each scroll.
+const SETTLE_MS = 80;
 const AHEAD_PAUSE_MS = 40; // between two pages painted ahead
 const MIN_SCALE = 0.25;
 const MAX_SCALE = 5;
@@ -75,31 +68,25 @@ export class PdfViewer {
       requestAnimationFrame(() => {
         this._scheduled = false;
         this._updateCurrentPage();
-        if (!this._fast) this._renderVisible();
+        this._renderVisible();
       });
     };
-    // How fast the view is moving, from one scroll event to the next.
-    this._fast = false;
+    this._moving = false;
     this._settle = null;
-    let last = { top: this.container.scrollTop, time: performance.now() };
     this.container.addEventListener('scroll', () => {
-      const now = performance.now();
-      const top = this.container.scrollTop;
-      const elapsed = Math.max(1, now - last.time);
-      const speed = (Math.abs(top - last.top) / elapsed) * 1000;
-      last = { top, time: now };
-      const fast = speed > FAST_SCROLL_HEIGHTS_PER_S * Math.max(200, this.container.clientHeight);
-      if (fast && !this._fast) this._pausePainting();
-      this._fast = fast;
+      this._moving = true;
       clearTimeout(this._settle);
       this._settle = setTimeout(() => {
-        // Come to rest: what is in the window, then what is around it.
-        this._fast = false;
-        this._renderVisible();
+        // Come to rest: what is around the reader can be painted now.
+        this._moving = false;
         this._paintAhead();
       }, SETTLE_MS);
     }, { passive: true });
     this.container.addEventListener('scroll', schedule, { passive: true });
+    // The window, or the panel beside it, resized: the column has moved.
+    if (typeof ResizeObserver === 'function') {
+      new ResizeObserver(() => this._setSheet()).observe(this.container);
+    }
     window.addEventListener('resize', () => {
       if (this.fitWidth) this.setFitWidth();
       else schedule();
@@ -136,7 +123,7 @@ export class PdfViewer {
       const el = document.createElement('div');
       el.className = 'page';
       el.dataset.pageNumber = String(index + 1);
-      return { num: index + 1, page, el, viewport: null, rendered: false, task: null, textLayer: null, standin: null, dressed: false, pixels: 0, ahead: false };
+      return { num: index + 1, page, el, viewport: null, rendered: false, task: null, textLayer: null, dressed: false, pixels: 0, ahead: false };
     });
     if (state) {
       this.fitWidth = state.fitWidth;
@@ -165,11 +152,6 @@ export class PdfViewer {
       old.textLayer?.cancel?.();
       const heir = fresh[old.num - 1];
       if (!heir) continue;
-      if (old.standin && !heir.standin) {
-        // Yesterday's picture of the same page, until today's is made.
-        heir.standin = old.standin;
-        heir.el.prepend(old.standin);
-      }
       for (const child of [...old.el.children]) {
         // The page itself is the new one's; everything laid over it is kept.
         if (child.tagName === 'CANVAS' || child.matches('.textLayer, .linkLayer')) continue;
@@ -179,6 +161,7 @@ export class PdfViewer {
     this.doc = doc;
     this.pages = fresh;
     this.viewerEl.replaceChildren(...fresh.map((entry) => entry.el));
+    this._setSheet();
     if (state) {
       this.scrollToPage(state.page, state.offsetRatio);
       this.container.scrollLeft = state.scrollLeft ?? 0;
@@ -189,49 +172,7 @@ export class PdfViewer {
     this._updateCurrentPage();
     this.onRender(null);
     if (previous) previous.destroy().catch(() => {});
-    this._makeStandins(token).catch(() => {});
     this._paintAhead();
-  }
-
-  /** The small picture of each page, nearest the reader first, one at a time
-      and between other work: nothing waits for them. */
-  async _makeStandins(token) {
-    if (this.pages.length > STANDIN_MAX_PAGES) return;
-    const pages = this.pages;
-    const order = [...pages].sort(
-      (a, b) => Math.abs(a.num - this.currentPage) - Math.abs(b.num - this.currentPage)
-    );
-    const first = pages[0].page.getViewport({ scale: 1 });
-    const width = clamp(
-      Math.floor(Math.sqrt(STANDIN_BUDGET_PX / (pages.length * (first.height / first.width)))),
-      STANDIN_MIN_WIDTH_PX,
-      STANDIN_MAX_WIDTH_PX
-    );
-    for (const entry of order) {
-      // Between other work, and never while the view is on the move.
-      do {
-        await new Promise((resolve) => setTimeout(resolve, this._fast ? SETTLE_MS : 0));
-      } while (this._fast);
-      if (token !== this._loading || this.pages !== pages) return;
-      const unscaled = entry.page.getViewport({ scale: 1 });
-      const viewport = entry.page.getViewport({ scale: width / unscaled.width });
-      const canvas = document.createElement('canvas');
-      canvas.className = 'page-standin';
-      canvas.width = Math.floor(viewport.width);
-      canvas.height = Math.floor(viewport.height);
-      try {
-        await entry.page.render({
-          canvasContext: canvas.getContext('2d'),
-          viewport,
-        }).promise;
-      } catch {
-        continue;
-      }
-      if (token !== this._loading || this.pages !== pages) return;
-      entry.standin?.remove();
-      entry.standin = canvas;
-      entry.el.prepend(canvas);
-    }
   }
 
   /* ---------------- zoom ---------------- */
@@ -283,11 +224,47 @@ export class PdfViewer {
     style.setProperty('--scale-round-y', '1px');
   }
 
+  /**
+   * Tell the container how wide the sheets are, for the white it keeps behind
+   * them (see .viewer-container in styles.css). A browser draws what is
+   * scrolled in tiles, and when the view moves faster than the tiles are
+   * drawn, what shows is whatever lies behind them: the dark of the window,
+   * as a black band where a page should be. With white there, a page not
+   * yet drawn is a blank sheet for that moment.
+   */
+  _setSheet(pages = this.pages) {
+    const { style } = this.container;
+    const widths = pages.map((entry) => Math.floor(entry.viewport?.width || 0)).filter(Boolean);
+    const heights = pages.reduce((sum, entry) => sum + Math.floor(entry.viewport?.height || 0), 0);
+    // Only where there is something to scroll: under a document shorter than
+    // the window the white would show below its last page.
+    if (!widths.length || heights <= this.container.clientHeight) {
+      style.setProperty('--sheet-width', '0px');
+      return;
+    }
+    const narrowest = Math.min(...widths);
+    if (narrowest >= this.container.clientWidth) {
+      // Zoomed past the window: there is a page from one side to the other.
+      style.setProperty('--sheet-width', '100%');
+      style.setProperty('--sheet-left', '0px');
+      return;
+    }
+    // Where the column of pages is, measured and not assumed: a scrollbar
+    // takes its room from one side only. A pixel in from each edge, so that
+    // no rounding ever leaves a line of white beside a page.
+    const column = pages.find((entry) => Math.floor(entry.viewport?.width || 0) === narrowest);
+    const left = column.el.getBoundingClientRect().left
+      - this.container.getBoundingClientRect().left + this.container.scrollLeft;
+    style.setProperty('--sheet-width', `${narrowest - 2}px`);
+    style.setProperty('--sheet-left', `${Math.round(left) + 1}px`);
+  }
+
   _applyScale() {
     for (const entry of this.pages) {
       this._resetPage(entry);
       this._sizePage(entry);
     }
+    this._setSheet();
     this._renderVisible();
     this._updateCurrentPage();
     this.onRender(null); // scale changed: anything overlaid needs repositioning
@@ -306,8 +283,6 @@ export class PdfViewer {
     entry.ahead = false;
     entry.pixels = 0;
     entry.el.replaceChildren();
-    // The sheet is bare again, but for its small picture.
-    if (entry.standin) entry.el.append(entry.standin);
   }
 
   _renderVisible() {
@@ -349,13 +324,6 @@ export class PdfViewer {
     }
   }
 
-  /** Stop the pages being painted: the view has started to move fast. */
-  _pausePainting() {
-    for (const entry of this.pages) {
-      if (entry.task && !entry.rendered) entry.task.cancel();
-    }
-  }
-
   /**
    * Paint the pages around the reader while nothing else is happening, the
    * nearest first, one at a time, for as long as the budget has room. So the
@@ -366,7 +334,7 @@ export class PdfViewer {
     const step = async () => {
       this._aheadTimer = null;
       // Nor for a viewer that is not on the screen (the Peek tab, closed).
-      if (this._fast || !this.pages.length || !this.container.clientHeight) return;
+      if (this._moving || !this.pages.length || !this.container.clientHeight) return;
       // Something in or near the window is still being painted: that first.
       if (this.pages.some((entry) => entry.task && !entry.ahead)) return again();
       const bounds = this.container.getBoundingClientRect();
@@ -435,9 +403,8 @@ export class PdfViewer {
     entry.pixels = canvas.width * canvas.height;
     // Scrolled to before it was ready: it comes up, where it would have popped.
     if (arriving && entry.el.isConnected) canvas.classList.add('arriving');
-    // Over its small picture, under everything drawn on the page.
-    if (entry.standin?.parentNode === entry.el) entry.standin.after(canvas);
-    else entry.el.prepend(canvas);
+    // Under everything drawn on the page.
+    entry.el.prepend(canvas);
     return true;
   }
 
