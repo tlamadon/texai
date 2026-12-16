@@ -11,12 +11,31 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = new URL(
 
 const MAX_DPR = 2;
 const RENDER_MARGIN_PX = 1000; // render this far outside the viewport
-const DISCARD_MARGIN_PX = 3000; // free canvases beyond this
+// A finger means a phone or a tablet, where a browser allows far less canvas.
+const SMALL_DEVICE = typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches;
+// Sharp pages are kept, and painted ahead while nothing else is happening,
+// up to this many pixels of canvas (four bytes each): some fifteen pages of a
+// paper on a laptop. The furthest from the reader go first. Kept by distance
+// alone, three screens' worth, every drag of the scrollbar landed on pages
+// that had to be painted again.
+const SHARP_BUDGET_PX = SMALL_DEVICE ? 24e6 : 64e6;
 // Every page keeps a small picture of itself, stretched over the sheet until
-// the real one is painted: a page scrolled to quickly, or after a zoom, shows
-// its text soft and then sharp, where it showed white and then text.
-const STANDIN_WIDTH_PX = 260; // a third of a megabyte a page
+// the sharp one is painted: a page scrolled to quickly, or after a zoom, shows
+// its text soft and then sharp, where it showed white and then text. As wide
+// as this many pixels in all allow, within limits: the sharper it is, the
+// less the change to the real one shows.
+const STANDIN_BUDGET_PX = SMALL_DEVICE ? 8e6 : 24e6;
+const STANDIN_MIN_WIDTH_PX = 200;
+const STANDIN_MAX_WIDTH_PX = 560;
 const STANDIN_MAX_PAGES = 400; // beyond this they would cost more than they give
+// Painting a page is done on the thread that also draws the scrolling. While
+// the view is moving faster than this (in window heights a second) no page
+// could be finished before it has gone by, and trying only starves the
+// scrolling: on a Mac the part of the window just scrolled into stayed
+// black. So painting waits until the view slows down or stops.
+const FAST_SCROLL_HEIGHTS_PER_S = 4;
+const SETTLE_MS = 50;
+const AHEAD_PAUSE_MS = 40; // between two pages painted ahead
 const MIN_SCALE = 0.25;
 const MAX_SCALE = 5;
 const ZOOM_STEPS = [0.5, 0.67, 0.8, 1, 1.25, 1.5, 1.75, 2, 2.5, 3, 4];
@@ -56,9 +75,30 @@ export class PdfViewer {
       requestAnimationFrame(() => {
         this._scheduled = false;
         this._updateCurrentPage();
-        this._renderVisible();
+        if (!this._fast) this._renderVisible();
       });
     };
+    // How fast the view is moving, from one scroll event to the next.
+    this._fast = false;
+    this._settle = null;
+    let last = { top: this.container.scrollTop, time: performance.now() };
+    this.container.addEventListener('scroll', () => {
+      const now = performance.now();
+      const top = this.container.scrollTop;
+      const elapsed = Math.max(1, now - last.time);
+      const speed = (Math.abs(top - last.top) / elapsed) * 1000;
+      last = { top, time: now };
+      const fast = speed > FAST_SCROLL_HEIGHTS_PER_S * Math.max(200, this.container.clientHeight);
+      if (fast && !this._fast) this._pausePainting();
+      this._fast = fast;
+      clearTimeout(this._settle);
+      this._settle = setTimeout(() => {
+        // Come to rest: what is in the window, then what is around it.
+        this._fast = false;
+        this._renderVisible();
+        this._paintAhead();
+      }, SETTLE_MS);
+    }, { passive: true });
     this.container.addEventListener('scroll', schedule, { passive: true });
     window.addEventListener('resize', () => {
       if (this.fitWidth) this.setFitWidth();
@@ -96,7 +136,7 @@ export class PdfViewer {
       const el = document.createElement('div');
       el.className = 'page';
       el.dataset.pageNumber = String(index + 1);
-      return { num: index + 1, page, el, viewport: null, rendered: false, task: null, textLayer: null, standin: null };
+      return { num: index + 1, page, el, viewport: null, rendered: false, task: null, textLayer: null, standin: null, dressed: false, pixels: 0, ahead: false };
     });
     if (state) {
       this.fitWidth = state.fitWidth;
@@ -150,6 +190,7 @@ export class PdfViewer {
     this.onRender(null);
     if (previous) previous.destroy().catch(() => {});
     this._makeStandins(token).catch(() => {});
+    this._paintAhead();
   }
 
   /** The small picture of each page, nearest the reader first, one at a time
@@ -160,18 +201,27 @@ export class PdfViewer {
     const order = [...pages].sort(
       (a, b) => Math.abs(a.num - this.currentPage) - Math.abs(b.num - this.currentPage)
     );
+    const first = pages[0].page.getViewport({ scale: 1 });
+    const width = clamp(
+      Math.floor(Math.sqrt(STANDIN_BUDGET_PX / (pages.length * (first.height / first.width)))),
+      STANDIN_MIN_WIDTH_PX,
+      STANDIN_MAX_WIDTH_PX
+    );
     for (const entry of order) {
-      await new Promise((resolve) => setTimeout(resolve, 0));
+      // Between other work, and never while the view is on the move.
+      do {
+        await new Promise((resolve) => setTimeout(resolve, this._fast ? SETTLE_MS : 0));
+      } while (this._fast);
       if (token !== this._loading || this.pages !== pages) return;
       const unscaled = entry.page.getViewport({ scale: 1 });
-      const viewport = entry.page.getViewport({ scale: STANDIN_WIDTH_PX / unscaled.width });
+      const viewport = entry.page.getViewport({ scale: width / unscaled.width });
       const canvas = document.createElement('canvas');
       canvas.className = 'page-standin';
       canvas.width = Math.floor(viewport.width);
       canvas.height = Math.floor(viewport.height);
       try {
         await entry.page.render({
-          canvasContext: canvas.getContext('2d', { alpha: false }),
+          canvasContext: canvas.getContext('2d'),
           viewport,
         }).promise;
       } catch {
@@ -241,6 +291,7 @@ export class PdfViewer {
     this._renderVisible();
     this._updateCurrentPage();
     this.onRender(null); // scale changed: anything overlaid needs repositioning
+    this._paintAhead();
   }
 
   /* ---------------- rendering ---------------- */
@@ -251,6 +302,9 @@ export class PdfViewer {
     entry.textLayer?.cancel?.();
     entry.textLayer = null;
     entry.rendered = false;
+    entry.dressed = false;
+    entry.ahead = false;
+    entry.pixels = 0;
     entry.el.replaceChildren();
     // The sheet is bare again, but for its small picture.
     if (entry.standin) entry.el.append(entry.standin);
@@ -262,19 +316,85 @@ export class PdfViewer {
     for (const entry of this.pages) {
       const rect = entry.el.getBoundingClientRect();
       const distance = Math.max(bounds.top - rect.bottom, rect.top - bounds.bottom);
+      entry.distance = distance;
       if (distance < RENDER_MARGIN_PX) {
-        wanted.push([distance, entry]);
-      } else if (entry.task && !entry.rendered) {
+        wanted.push(entry);
+      } else if (entry.task && !entry.rendered && !entry.ahead) {
         // Passed on the way somewhere else, as when the scrollbar is dragged:
         // its painting would only hold up the page that is being looked at.
         entry.task.cancel();
-      } else if (entry.rendered && distance > DISCARD_MARGIN_PX) {
-        this._resetPage(entry);
       }
     }
     // The page in the window first, then its neighbours.
-    wanted.sort((a, b) => a[0] - b[0]);
-    for (const [, entry] of wanted) this._renderPage(entry, { arriving: true });
+    wanted.sort((a, b) => a.distance - b.distance);
+    for (const entry of wanted) {
+      // Painted ahead, and now near: its text and what is drawn over it.
+      if (entry.rendered && !entry.dressed) this._dressPage(entry);
+      else this._renderPage(entry, { arriving: true });
+    }
+    this._trimSharp();
+  }
+
+  /** Give up the sharp pages furthest from the reader, once there are more
+      of them than the budget allows. Never one that is in or near the window. */
+  _trimSharp() {
+    const kept = this.pages.filter((entry) => entry.rendered);
+    let total = kept.reduce((sum, entry) => sum + entry.pixels, 0);
+    if (total <= SHARP_BUDGET_PX) return;
+    kept.sort((a, b) => b.distance - a.distance);
+    for (const entry of kept) {
+      if (total <= SHARP_BUDGET_PX || entry.distance < RENDER_MARGIN_PX) break;
+      total -= entry.pixels;
+      this._resetPage(entry);
+    }
+  }
+
+  /** Stop the pages being painted: the view has started to move fast. */
+  _pausePainting() {
+    for (const entry of this.pages) {
+      if (entry.task && !entry.rendered) entry.task.cancel();
+    }
+  }
+
+  /**
+   * Paint the pages around the reader while nothing else is happening, the
+   * nearest first, one at a time, for as long as the budget has room. So the
+   * next drag of the scrollbar lands, most often, on a page that is ready.
+   */
+  _paintAhead() {
+    if (this._aheadTimer) return;
+    const step = async () => {
+      this._aheadTimer = null;
+      // Nor for a viewer that is not on the screen (the Peek tab, closed).
+      if (this._fast || !this.pages.length || !this.container.clientHeight) return;
+      // Something in or near the window is still being painted: that first.
+      if (this.pages.some((entry) => entry.task && !entry.ahead)) return again();
+      const bounds = this.container.getBoundingClientRect();
+      let next = null;
+      let total = 0;
+      for (const entry of this.pages) {
+        const rect = entry.el.getBoundingClientRect();
+        entry.distance = Math.max(bounds.top - rect.bottom, rect.top - bounds.bottom);
+        total += entry.pixels;
+        if (!entry.rendered && !entry.task && entry.viewport
+          && (!next || entry.distance < next.distance)) next = entry;
+      }
+      if (!next) return;
+      const dpr = Math.min(window.devicePixelRatio || 1, MAX_DPR);
+      const cost = Math.floor(next.viewport.width * dpr) * Math.floor(next.viewport.height * dpr);
+      if (total + cost > SHARP_BUDGET_PX) return;
+      const pages = this.pages;
+      next.ahead = true;
+      const done = await this._paintPage(next).catch(() => false);
+      next.ahead = false;
+      if (this.pages !== pages) return;
+      if (done && next.distance < RENDER_MARGIN_PX) this._dressPage(next);
+      again();
+    };
+    const again = () => {
+      if (!this._aheadTimer) this._aheadTimer = setTimeout(step, AHEAD_PAUSE_MS);
+    };
+    again();
   }
 
   async _renderPage(entry, { arriving = false } = {}) {
@@ -292,13 +412,13 @@ export class PdfViewer {
     canvas.height = Math.floor(viewport.height * dpr);
     canvas.style.width = `${Math.floor(viewport.width)}px`;
     canvas.style.height = `${Math.floor(viewport.height)}px`;
-    // Not on the page yet. A canvas without transparency starts out black and
-    // is painted piece by piece: shown from the start, a page scrolled to
-    // quickly flashed dark and then filled in. It is put there once whole,
-    // and the page stays the white sheet it is until then.
+    // Not on the page yet: a canvas is painted piece by piece, and is put
+    // there once whole. And one with transparency, which pdf.js then paints
+    // white: a canvas made without it is black until its first picture
+    // reaches the screen, and showed as a dark flash.
 
     const task = entry.page.render({
-      canvasContext: canvas.getContext('2d', { alpha: false }),
+      canvasContext: canvas.getContext('2d'),
       viewport,
       transform: dpr === 1 ? null : [dpr, 0, 0, dpr, 0, 0],
     });
@@ -312,6 +432,7 @@ export class PdfViewer {
       if (entry.task === task) entry.task = null;
     }
     entry.rendered = true;
+    entry.pixels = canvas.width * canvas.height;
     // Scrolled to before it was ready: it comes up, where it would have popped.
     if (arriving && entry.el.isConnected) canvas.classList.add('arriving');
     // Over its small picture, under everything drawn on the page.
@@ -323,6 +444,8 @@ export class PdfViewer {
   /** What goes over the picture once it is on the page: its text, its links,
       and whatever the rest of the application draws there. */
   _dressPage(entry) {
+    if (entry.dressed) return;
+    entry.dressed = true;
     const { viewport } = entry;
     const textDiv = document.createElement('div');
     textDiv.className = 'textLayer';
