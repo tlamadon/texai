@@ -55,9 +55,10 @@ from .freshness import POLL_SECONDS, Freshness
 from .git import GitError
 from .git import commit as git_commit
 from .git import ignore_byproducts as git_ignore_byproducts
+from .gitaccess import GitAccess
 from .git import FETCH_INTERVAL, RemoteWatch, fetch_remote
 from .git import probe as git_probe
-from .git import pull_rebase as git_pull_rebase
+from .git import pull_settling as git_pull_settling
 from .git import push as git_push
 from .git import scoped_diff
 from .merge import merge3, normalize_newlines
@@ -230,6 +231,16 @@ def create_app(
     web = WebAccess(config, bus)
     if isinstance(agent_session, AgentSession):
         agent_session.web = web
+    # Running git, on the same terms (see texai.gitaccess), and with the same
+    # book of questions: one route answers what either asks.
+    git_access = GitAccess(
+        config,
+        bus,
+        permissions=web.permissions,
+        changed=lambda: bus.publish("git_changed", action="agent"),
+    )
+    if isinstance(agent_session, AgentSession):
+        agent_session.git = git_access
     # Which agent is behind the panel; injected test doubles count as Claude.
     agent_kind = getattr(agent_session, "kind", "claude")
     # Codex runs out of process, so texai's own tools reach it over MCP, on
@@ -403,6 +414,8 @@ def create_app(
             # Whether the agent may look at the web here: ask, always or never;
             # None for an agent that cannot.
             "web": web.mode() if getattr(agent_session, "web", None) is web else None,
+            # And whether it may run git, the same three ways.
+            "git": git_access.mode() if getattr(agent_session, "git", None) is git_access else None,
             "catalog": list(getattr(agent_session, "catalog", [])),
             "defaultModel": default_model() if agent_kind == "claude" else "",
         }
@@ -730,6 +743,13 @@ def create_app(
         bus.publish("agent_settings", **agent_settings())
         return {"ok": True, **agent_settings()}
 
+    @app.post("/api/git/access")
+    async def set_git_access(payload: WebMode) -> dict[str, Any]:
+        """Whether the agent may run git commands that change the repository."""
+        git_access.set_mode(payload.mode)
+        bus.publish("agent_settings", **agent_settings())
+        return {"ok": True, **agent_settings()}
+
     @app.post("/api/permissions/{request_id}")
     async def answer_permission(request_id: str, payload: PermissionAnswer) -> dict[str, Any]:
         """The author's answer to what the agent asked leave for."""
@@ -983,7 +1003,81 @@ def create_app(
 
     @app.post("/api/git/pull")
     async def git_pull_route() -> dict[str, Any]:
-        return await _git_action(lambda: git_pull_rebase(config), "pull")
+        """Pull, settling here what the pulled work and the author's both
+        changed (see texai.git.pull_settling), and have the agent merge the
+        two versions where they can stand together."""
+        if controller.busy:
+            # It would be handed files that change under it.
+            raise _error(409, "agent_busy", "The agent is at work. Pull when it has finished.")
+        result = await _git_action(lambda: git_pull_settling(config), "pull")
+        conflicts = result.get("conflicts") or []
+        if conflicts:
+            result["merging"] = await merge_with_agent(conflicts)
+            result["output"] = settled_summary(conflicts, result["merging"])
+        return result
+
+    def settled_summary(conflicts: list[dict[str, Any]], merging: dict[str, Any]) -> str:
+        choices = [c for c in conflicts if c["kind"] == "proposal"]
+        both = sorted({c["file"] for c in conflicts if c["kind"] == "both"})
+        parts = ["Pulled."]
+        if choices:
+            n = len(choices)
+            parts.append(
+                f"{n} passage{'' if n == 1 else 's'} had been changed on both sides: your text "
+                f"is kept, and the pulled version is a proposal above {'it' if n == 1 else 'each'}."
+            )
+        if both:
+            parts.append(f"Both sides' lines are kept in {', '.join(both)}.")
+        parts.append(
+            "The agent is merging them now, in the chat."
+            if merging.get("turn")
+            else f"The agent was not asked to merge them: {merging.get('reason')}"
+        )
+        return " ".join(parts)
+
+    async def merge_with_agent(conflicts: list[dict[str, Any]]) -> dict[str, Any]:
+        """Ask the agent, unprompted, to merge what was pulled into what was
+        kept. Its edits are a turn like any other: seen on the page, accepted
+        or rejected there. Only for a server someone is using, or an agent
+        handed in: tests start no runtime."""
+        if agent is None and not keep_fresh:
+            return {"turn": None, "reason": "no agent is running here."}
+        try:
+            turn = await controller.submit(merge_request(conflicts), [])
+        except (TurnBusy, AgentUnavailable) as exc:
+            return {"turn": None, "reason": str(exc)}
+        return {"turn": turn.id, "reason": None}
+
+    def merge_request(conflicts: list[dict[str, Any]]) -> str:
+        choices = [c for c in conflicts if c["kind"] == "proposal"]
+        both = [c for c in conflicts if c["kind"] == "both"]
+        lines = [
+            "I pulled my co-authors' changes, and some of them touch lines I had changed too."
+        ]
+        if choices:
+            lines.append(
+                "For each of these, texai kept my text and wrote the pulled version above it "
+                "as a `%@propose` choice:"
+            )
+            lines += [f"- {c['file']}:{c['line']} (choice {c['id']})" for c in choices]
+            lines.append(
+                "Compare the two versions of each. Where both changes can stand together, "
+                "merge them into the text and remove the choice (its `%@propose` and `%>` "
+                "lines). Where one simply supersedes the other and it is clear which, do "
+                "that. Where they truly exclude each other and it is my call, leave the "
+                "choice exactly as it is, so that I can pick on the page."
+            )
+        if both:
+            lines.append(
+                "In these files, which cannot hold a choice, the lines of both sides were "
+                "kept, the pulled ones first:"
+            )
+            lines += [f"- {c['file']}:{c['line']}" for c in both]
+            lines.append("Check them for an entry that is now there twice, and tidy it.")
+        lines.append(
+            "Then tell me in a few lines what you merged, and which choices you left to me and why."
+        )
+        return "\n".join(lines)
 
     @app.post("/api/git/push")
     async def git_push_route() -> dict[str, Any]:

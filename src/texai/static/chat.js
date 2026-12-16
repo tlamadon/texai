@@ -716,7 +716,12 @@ export class ChatPanel {
     const who = this.agent.name || 'The agent';
     const box = el('div', 'permission-ask');
     const said = el('div', 'permission-what');
-    if (event.action === 'search') {
+    const git = event.action === 'git';
+    if (git) {
+      said.append(event.destructive
+        ? `${who} wants to run a git command that cannot be undone:`
+        : `${who} wants to run a git command:`);
+    } else if (event.action === 'search') {
       said.append(`${who} wants to search the web for: `, el('b', '', `\u201c${event.query}\u201d`));
     } else if (event.action === 'download') {
       said.append(`${who} wants to download a paper from `, el('b', '', event.host || 'the web'));
@@ -726,13 +731,18 @@ export class ChatPanel {
     }
     box.append(said);
     if (event.url) box.append(el('div', 'permission-url', event.url));
+    if (git) box.append(el('code', 'permission-command', event.command));
     const row = el('div', 'permission-actions');
-    const once = event.action === 'download' ? 'Allow' : 'Allow for this reply';
+    // Each download, and each git command that cannot be undone, is its own question.
+    const each = event.action === 'download' || (git && event.destructive);
     const answers = [
-      ['allow', once, 'primary', 'Let it, this time'],
-      ['always', 'Always allow', 'ghost', 'Let it look at the web for this project without asking again'],
+      ['allow', each ? 'Allow' : 'Allow for this reply', 'primary',
+        git && !each ? 'Let it run git commands for the rest of this reply' : 'Let it, this time'],
+      ['always', 'Always allow', 'ghost', git
+        ? 'Let it run git commands in this project without asking. What cannot be undone is still asked for.'
+        : 'Let it look at the web for this project without asking again'],
       ['deny', 'Don\u2019t allow', 'ghost', 'It is told no, and carries on without'],
-    ];
+    ].filter(([answer]) => !(git && event.destructive && answer === 'always'));
     for (const [answer, label, kind, hint] of answers) {
       const button = el('button', kind, label);
       button.type = 'button';

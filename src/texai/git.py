@@ -34,6 +34,7 @@ __all__ = [
     "scoped_diff",
     "commit",
     "pull_rebase",
+    "pull_settling",
     "push",
 ]
 
@@ -544,6 +545,147 @@ def pull_rebase(config: AppConfig) -> dict[str, Any]:
 
     # Stash restoration is reported on stderr, even when pull prints to stdout.
     return {"output": "\n".join(part.strip() for part in (result.stdout, result.stderr) if part.strip())}
+
+
+def pull_settling(config: AppConfig) -> dict[str, Any]:
+    """Pull, and where the pulled work and the author's meet on the same
+    lines, settle it here: nothing is left for a terminal.
+
+    ``pull_rebase`` stops in one of two states, and both end the same way
+    (see :mod:`texai.conflicts`): the author's text in the file, the pulled
+    version above it as a proposal, and git told the matter is closed.
+
+    - Commits made here and commits pulled changed the same lines. The rebase
+      is called off, which puts everything back, and the pull is made as a
+      merge instead: one meeting of the two histories, not one for each
+      commit replayed.
+    - Uncommitted work would not go back on top of what was pulled. Git has
+      kept it in the stash, which is dropped once the files hold both.
+
+    What cannot be read as two versions of some lines (a PDF built on both
+    sides, a file one side deleted) undoes the pull altogether and says why.
+    """
+    stash_before = _stash_head(config)
+    head_before = _run(config, ["rev-parse", "HEAD"], check=True).stdout.strip()
+    # Asked now: in the middle of a rebase the branch has no upstream to name.
+    upstream = probe(config).upstream or ""
+    try:
+        return {**pull_rebase(config), "conflicts": []}
+    except GitError as exc:
+        refused = exc
+    if not upstream:
+        raise refused
+    settled: list[dict[str, Any]] = []
+
+    if _rebase_in_progress(config):
+        # Back to before the pull, uncommitted work included.
+        _run(config, ["rebase", "--abort"], check=True)
+        merged = _run(config, ["merge", "--no-edit", "--autostash", upstream], timeout=NETWORK_TIMEOUT)
+        if _merge_in_progress(config):
+            try:
+                settled += _settle_unmerged(config, mine_first=True, since=head_before, upstream=upstream)
+            except GitError:
+                _run(config, ["merge", "--abort"])
+                raise
+            # Concludes the merge, and puts the uncommitted work back.
+            _run(config, ["commit", "--no-edit", "--no-verify"], check=True)
+        elif merged.returncode != 0:
+            raise GitError(_message(merged))
+
+    if _has_conflicts(config):
+        if _rebase_in_progress(config) or _merge_in_progress(config):
+            raise refused
+        kept = _stash_head(config)
+        if kept == stash_before:
+            raise refused  # not a state made by this pull: left as it is
+        try:
+            settled += _settle_unmerged(config, mine_first=False, since=head_before, upstream=upstream)
+        except GitError:
+            # The work is whole in the stash: back to before the pull, and
+            # onto that it goes without a hitch.
+            _run(config, ["reset", "--hard", "--quiet", head_before], check=True)
+            _run(config, ["stash", "pop", "--quiet"], check=True)
+            raise
+        # The index still says "unmerged"; the files say what is wanted.
+        _run(config, ["reset", "--quiet"], check=True)
+        _run(config, ["stash", "drop", "--quiet"], check=True)
+    elif not settled:
+        raise refused
+
+    return {
+        "output": "Pulled. Where the pulled lines met yours, your text is kept and the "
+        "pulled version is a proposal above it.",
+        "conflicts": settled,
+    }
+
+
+def _settle_unmerged(
+    config: AppConfig, *, mine_first: bool, since: str, upstream: str
+) -> list[dict[str, Any]]:
+    """Write every conflicted file without its conflicts. All of them or none:
+    a file that cannot be settled raises before any is touched."""
+    from .conflicts import LATEX_SUFFIXES, ConflictError, settle
+
+    toplevel = Path(_run(config, ["rev-parse", "--show-toplevel"], check=True).stdout.strip())
+    names = _run(
+        config, ["diff", "--name-only", "--diff-filter=U", "-z", "--", ":/"], check=True
+    ).stdout.split("\0")
+    names = [name for name in dict.fromkeys(names) if name]
+    source = _pulled_from(config, upstream)
+    written: list[tuple[Path, str]] = []
+    settled: list[dict[str, Any]] = []
+    for name in names:
+        path = toplevel / name
+        try:
+            text = path.read_text(encoding="utf-8")
+            authors = _run(
+                config, ["log", "--format=%an", f"{since}..{upstream}", "--", f":/{name}"]
+            ).stdout.split("\n")
+            by = next((author.strip() for author in authors if author.strip()), "co-author")
+            new, entries = settle(
+                text,
+                mine_first=mine_first,
+                latex=path.suffix.lower() in LATEX_SUFFIXES,
+                by=by,
+                label=f"pulled from {source}",
+            )
+        except (OSError, UnicodeDecodeError, ConflictError) as exc:
+            raise GitError(
+                f"{name} was changed on both sides in a way that cannot be merged line by "
+                "line (a built PDF, or a file one side removed), so the pull was undone and "
+                "everything is as it was. Commit your version of it, or remove it from git, "
+                "and pull again."
+            ) from exc
+        if not entries:
+            raise GitError(
+                f"{name} is in conflict in a way that cannot be merged line by line, so the "
+                "pull was undone and everything is as it was."
+            )
+        try:
+            shown = path.resolve().relative_to(config.root.resolve()).as_posix()
+        except ValueError:
+            shown = name  # outside the project, in the repository it is part of
+        written.append((path, new))
+        settled += [{"file": shown, **entry} for entry in entries]
+    for path, new in written:
+        path.write_text(new, encoding="utf-8")
+    if written:
+        _run(config, ["add", "--", *[str(path) for path, _ in written]], check=True)
+    return settled
+
+
+def _pulled_from(config: AppConfig, upstream: str) -> str:
+    """What to call the other side: Overleaf where that is what it is."""
+    remote = upstream.split("/", 1)[0] if "/" in upstream else ""
+    if remote:
+        url = _run(config, ["remote", "get-url", remote]).stdout.strip().lower()
+        if "overleaf.com" in url:
+            return "Overleaf"
+    return remote or "the remote"
+
+
+def _merge_in_progress(config: AppConfig) -> bool:
+    return _run(config, ["rev-parse", "--verify", "--quiet", "MERGE_HEAD"]).returncode == 0
 
 
 def push(config: AppConfig) -> dict[str, Any]:

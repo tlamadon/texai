@@ -260,8 +260,14 @@ export class GitPanel {
       this.status = result.status;
       const text = (result.output || '').trim();
       this._setOutput(text || 'Done.', 'ok');
-      showToast({ pull: 'Pulled and rebased', push: 'Pushed' }[action]
-        || 'LaTeX by-products left out of git');
+      const met = result.conflicts?.length || 0;
+      showToast(met
+        ? `Pulled. ${met} place${met === 1 ? '' : 's'} changed on both sides: ` +
+          (result.merging?.turn ? 'the agent is merging them, in the chat.' : 'see the proposals on the page.')
+        : { pull: 'Pulled', push: 'Pushed' }[action] || 'LaTeX by-products left out of git',
+        met ? { timeout: 8000 } : {});
+      // What was settled is said in full here, and stays until the panel closes.
+      if (met) this.onSettled?.(result);
     } catch (err) {
       this._setOutput(err.message || String(err), 'err');
       // A failed pull may have changed HEAD or left conflicts in the index.

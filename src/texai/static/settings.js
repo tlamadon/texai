@@ -59,7 +59,7 @@ export class AgentSettingsMenu {
   /** What /api/info, or an `agent_settings` event, says is in use. */
   set(agent) {
     if (!agent) return;
-    for (const key of ['model', 'effort', 'models', 'efforts', 'catalog', 'defaultModel', 'web']) {
+    for (const key of ['model', 'effort', 'models', 'efforts', 'catalog', 'defaultModel', 'web', 'git']) {
       if (key in agent) this.state[key] = agent[key];
     }
     // Nothing to choose with an agent that cannot be reached.
@@ -102,8 +102,18 @@ export class AgentSettingsMenu {
     }
   }
 
+  async chooseGit(mode) {
+    this.toggle(false);
+    if (mode === this.state.git) return;
+    try {
+      this.set(await postJSON('api/git/access', { mode }));
+    } catch (err) {
+      showToast(err.message || String(err), { type: 'error' });
+    }
+  }
+
   _render() {
-    const { model, effort, models, efforts, catalog, defaultModel, web } = this.state;
+    const { model, effort, models, efforts, catalog, defaultModel, web, git } = this.state;
     const { button, label, pop } = this.els;
     // The model in use is always named: the one chosen, or what the default
     // is today once the runtime has said ("Opus 5").
@@ -159,6 +169,18 @@ export class AgentSettingsMenu {
         choice('ask', 'Ask me first', 'The agent asks in the chat before it searches, reads a page or downloads a paper'),
         choice('always', 'Always allow', 'The agent searches, reads pages and downloads papers without asking'),
         choice('never', 'Never', 'The agent keeps to the project')
+      );
+    }
+    // Whether it may run git. Reading (status, log, diff) is never asked for.
+    if (git) {
+      const choice = (mode, text, hint) =>
+        item(text, git === mode, () => this.chooseGit(mode), hint);
+      pop.append(
+        el('div', 'menu-rule'),
+        el('div', 'menu-label', 'Git commands'),
+        choice('ask', 'Ask me first', 'The agent asks in the chat before a git command that changes the repository. Reading it (status, log, diff) is not asked for.'),
+        choice('always', 'Always allow', 'The agent commits, merges, pulls and pushes without asking. What cannot be undone (reset --hard, a forced push) is still asked for each time.'),
+        choice('never', 'Never', 'The agent runs no git command at all')
       );
     }
   }

@@ -937,6 +937,17 @@ kbd {
   font: 11px ui-monospace, SFMono-Regular, Menlo, monospace;
   overflow-wrap: anywhere;
 }
+.permission-command {
+  display: block;
+  margin: 6px 0 2px;
+  padding: 5px 8px;
+  font-size: 12px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  background: var(--bg);
+  border: 1px solid var(--panel-border);
+  border-radius: 5px;
+}
 .permission-actions { display: flex; flex-wrap: wrap; gap: 6px; }
 .permission-actions button { font-size: 12px; padding: 3px 10px; }
 

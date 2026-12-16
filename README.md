@@ -266,6 +266,32 @@ connection actually made and at each redirect. A page is handed to the agent
 as text marked as material to read, not instructions. Codex keeps to the
 project.
 
+### Letting the agent run git
+
+The agent has no shell, but it can be given git, and only git: to say what a
+co-author changed last week or who wrote a line, and, when you ask, to commit
+in two commits, undo a merge or put a file back. The setting is in the model
+menu under the chat box, per project, beside the one for the web:
+
+- **Ask me first** (the default). Reading the repository (`status`, `log`,
+  `diff`, `show`, `blame`) is never asked for: it is what you can see
+  yourself. A command that changes it appears in the chat in full, before it
+  runs. *Allow for this reply* covers that reply's other commands; *Always
+  allow* switches the project to the next setting.
+- **Always allow**: commits, merges, pulls and pushes run without asking.
+- **Never**: the agent runs no git command, and says so.
+
+Whatever the setting, **what cannot be taken back is asked for every time**:
+`reset --hard`, `clean`, a forced push, deleting a branch, discarding changes
+to a file.
+
+It is git and nothing more. Commands are run without a shell, in the project,
+with prompting off. Only the ordinary ones are let through, so an alias in
+your git configuration is not a way to another program, and neither are the
+options by which git runs one (`--exec`, `--upload-pack`) or `git config`.
+The agent is told not to commit, pull or push unless you ask. Codex runs its
+own commands in its sandbox, and is not given this.
+
 ### Using Codex instead
 
 texai can drive OpenAI's Codex instead of Claude. Its SDK is an optional extra,
@@ -1505,11 +1531,33 @@ committed until you press Commit again, and you can rewrite the message first.
 upstream changes are brought in, and the edits are restored without requiring a
 commit first. Changes that merge cleanly stay uncommitted; previously staged
 edits may become unstaged. Untracked files stay in place, and Git refuses to
-overwrite them. If restoring the edits conflicts, the panel reports the conflict
-and Git keeps a copy in the stash (`git stash list`) for recovery. A conflict
-while replaying commits instead leaves the rebase in progress, with instructions
-to continue or abort it in a terminal. **Push** publishes, setting an upstream if
-the branch has none and there is only one remote to mean.
+overwrite them. **Push** publishes, setting an upstream if the branch has none
+and there is only one remote to mean.
+
+**When a co-author changed the same lines you did**, the pull does not stop
+half way and send you to a terminal. It is settled on the spot, and neither
+version is lost:
+
+- **Your text stays in the file**, and the pulled version is written above it
+  as a proposal (see *Proposals*): a blue slip in the margin, which opens both
+  versions side by side to pick from. The document builds straight away.
+- **The agent is then asked to merge them**, unprompted, in the chat. Where
+  both changes can stand together (they changed the sample size, you changed
+  the years) it writes the merged sentence and removes the choice. Where they
+  exclude each other it leaves the choice to you, and says which and why. Its
+  edits are a turn like any other: marked on the page, accepted or rejected
+  there. Without an agent, the choices simply wait for you.
+- **A file that is not LaTeX** cannot hold a proposal, so it keeps the lines
+  of both sides, the pulled ones first: in a `.bib` where each of you added an
+  entry, both are wanted. The agent is asked to look for one that is now
+  there twice.
+- **Git is left in order**: no rebase in progress, nothing in the stash, and
+  what you had not committed is still uncommitted. Where commits of yours
+  meet commits pulled, the pull is made as a merge and not a rebase, so the
+  two histories meet once.
+- **What cannot be merged line by line** (a PDF built on both sides, a file
+  one of you deleted) undoes the pull altogether, and the panel says which
+  file it was.
 
 **What a build leaves behind** (`.aux`, `.log`, `.bbl`, `.synctex.gz` and
 the rest) is not something to commit. When such files are among the
@@ -1534,7 +1582,7 @@ repository stays staged and uncommitted. Pull updates the whole branch; it
 refuses to run if tracked changes outside the project would also be autostashed.
 
 The refusals are as deliberate as the actions. Pull and commit will not run over
-unresolved conflicts, and network operations run with prompting disabled: a
+unresolved conflicts, a pull waits for the agent to finish its turn, and network operations run with prompting disabled: a
 repository that needs a password fails
 in seconds with a message rather than hanging on a prompt in a terminal you
 cannot see. Opening the panel fetches (at most once a minute) so "behind" is a
@@ -1913,6 +1961,8 @@ src/texai/
   complete.py     ghost-text completions in the editor, on demand
   macros.py       the paper's own macros, for math in the agent's replies
   git.py          root-scoped status, commit, pull --rebase --autostash, push
+  conflicts.py    two versions of the same lines after a pull: mine kept, theirs a proposal
+  gitaccess.py    git as a tool for the agent: read freely, ask before a change
   commitmsg.py    the agent's one-shot commit message, with a fallback
 
   static/         vanilla two-panel UI + vendored PDF.js, CodeMirror and KaTeX

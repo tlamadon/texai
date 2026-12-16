@@ -488,7 +488,7 @@ def test_pull_fetch_failure_preserves_local_edits(config: AppConfig, workspace: 
 
 
 @pytest.mark.parametrize("conflict", [False, True])
-def test_pull_api_reports_restoration_conflicts(workspace: Path, peer: Path, conflict):
+def test_pull_api_settles_what_both_sides_changed(workspace: Path, peer: Path, conflict):
     from fastapi.testclient import TestClient
 
     from texai.server import create_app
@@ -503,18 +503,24 @@ def test_pull_api_reports_restoration_conflicts(workspace: Path, peer: Path, con
 
     response = client.post("/api/git/pull", json={})
 
+    assert response.status_code == 200
+    done = response.json()
+    assert done["ok"] is True
+    mine = (workspace / "paper" / "main.tex").read_text()
     if conflict:
-        assert response.status_code == 409
-        error = response.json()["detail"]
-        assert error["error"] == "git_failed"
-        assert "git stash list" in error["message"]
+        # Settled here (see test_conflicts.py): my line in the file, theirs a
+        # proposal above it, and no agent asked for in a test.
+        assert [(c["file"], c["kind"]) for c in done["conflicts"]] == [("paper/main.tex", "proposal")]
+        assert done["merging"]["turn"] is None
+        assert "1 passage had been changed on both sides" in done["output"]
+        assert mine.endswith("%> upstream edit\nlocal edit\n") and "<<<<<<<" not in mine
     else:
-        assert response.status_code == 200
-        assert response.json()["ok"] is True
-        assert (workspace / "paper" / "main.tex").read_text() == "local edit\n"
+        assert done["conflicts"] == []
+        assert mine == "local edit\n"
     status = client.get("/api/git/status").json()
     assert status["behind"] == 0
-    assert status["conflicted"] is conflict
+    assert status["conflicted"] is False
+    assert not run("git", "stash", "list", cwd=workspace).stdout
     assert "paper/main.tex" in {f["path"] for f in status["files"]}
 
 

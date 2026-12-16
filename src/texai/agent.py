@@ -40,6 +40,7 @@ from .record_tools import (
     comment,
 )
 from .prompt import SYSTEM_PROMPT_APPEND
+from .gitaccess import GIT_DESCRIPTION
 from .web import DOWNLOAD_PAPER_DESCRIPTION, READ_WEB_PAGE_DESCRIPTION, search_gate
 
 __all__ = [
@@ -98,6 +99,9 @@ ALLOWED_TOOLS = [
 DISALLOWED_TOOLS = ["Bash", "WebFetch", "WebSearch", "Task", "KillShell", "BashOutput"]
 WEB_SEARCH = "WebSearch"
 WEB_TOOLS = ["mcp__texai__read_web_page", "mcp__texai__download_paper"]
+# Git, and only git, where the server gives the session someone to ask (see
+# texai.gitaccess).
+GIT_TOOL = "mcp__texai__git"
 # A search may wait for the user's yes; the hook that asks must outlast the wait.
 HOOK_SECONDS = 900.0
 
@@ -293,6 +297,7 @@ def build_navigation_server(
     bus: EventBus,
     web: Callable[[], Any] | None = None,
     turn: Callable[[], str | None] | None = None,
+    git: Callable[[], Any] | None = None,
 ) -> Any:
     """An in-process MCP server giving the agent texai's own actions: move the
     view, offer versions of a passage for the user to pick from, and read a
@@ -481,6 +486,29 @@ def build_navigation_server(
 
         tools += [page, fetch_paper]
 
+    if git is not None:
+        asking = turn or (lambda: None)
+
+        @tool(
+            "git",
+            GIT_DESCRIPTION,
+            {
+                "type": "object",
+                "properties": {"args": {"type": "array", "items": {"type": "string"}}},
+                "required": ["args"],
+            },
+        )
+        async def run_git(args: dict[str, Any]) -> dict[str, Any]:
+            access = git()
+            if access is None:
+                text = "Git cannot be run here."
+            else:
+                # It may wait for the user's answer: off the event loop.
+                text = await asyncio.to_thread(access.run, asking(), args.get("args"))
+            return {"content": [{"type": "text", "text": text}]}
+
+        tools.append(run_git)
+
     return create_sdk_mcp_server(name="texai", version="1.0.0", tools=tools)
 
 
@@ -563,6 +591,8 @@ class AgentSession:
         # Looking at the web, when the server gives the session someone to ask
         # (see texai.web); and the turn in hand, which is who is asking.
         self.web: Any = None
+        # Running git, likewise (see texai.gitaccess).
+        self.git: Any = None
         self.turn_id: str | None = None
         self._client: Any = None
         self._lock = asyncio.Lock()
@@ -748,6 +778,7 @@ class AgentSession:
                     self.bus,
                     web=(lambda: self.web) if web else None,
                     turn=lambda: self.turn_id,
+                    git=(lambda: self.git) if self.git is not None else None,
                 )
             },
             strict_mcp_config=True,
@@ -758,7 +789,11 @@ class AgentSession:
             # finished messages.
             include_partial_messages=True,
             permission_mode="acceptEdits",
-            allowed_tools=[*ALLOWED_TOOLS, *([WEB_SEARCH, *WEB_TOOLS] if web else [])],
+            allowed_tools=[
+                *ALLOWED_TOOLS,
+                *([WEB_SEARCH, *WEB_TOOLS] if web else []),
+                *([GIT_TOOL] if self.git is not None else []),
+            ],
             disallowed_tools=[
                 name for name in DISALLOWED_TOOLS if not (web and name == WEB_SEARCH)
             ],
