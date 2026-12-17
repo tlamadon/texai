@@ -455,6 +455,146 @@ overleaf.form.addEventListener('submit', async (event) => {
   }
 });
 
+/* ---------------- a link to a document ---------------- */
+
+// `open?path=…&document=…&name=…` is this page, asked to make a workspace of a
+// document: what an agent hands over when it has written something to look at.
+// Following a link is not yet meaning to, and the directory may be a workspace
+// already, so it is asked about here first: make it, open the one there, or
+// put this one in its place.
+const link = {
+  dialog: document.getElementById('link'),
+  what: document.getElementById('link-what'),
+  note: document.getElementById('link-note'),
+  docs: document.getElementById('link-docs'),
+  problem: document.getElementById('link-problem'),
+  foot: document.getElementById('link-foot'),
+};
+
+function linkProblem(message) {
+  link.problem.textContent = message || '';
+  link.problem.hidden = !message;
+}
+
+function linkShow({ what = [], note = null, docs = null, buttons = [] }) {
+  link.what.replaceChildren(...what.flatMap(([term, value]) =>
+    value ? [el('dt', {}, term), el('dd', {}, value)] : []));
+  link.what.hidden = !link.what.children.length;
+  link.note.replaceChildren(...(note || []));
+  link.note.hidden = !note;
+  link.docs.replaceChildren(...(docs || []));
+  link.docs.hidden = !docs;
+  link.foot.replaceChildren(
+    el('button', { type: 'submit', value: 'cancel' }, buttons.length ? 'Cancel' : 'Close'),
+    ...buttons);
+}
+
+async function linkMake(asked, replace) {
+  linkProblem('');
+  try {
+    const { workspace } = await postJSON('api/workspaces', {
+      path: asked.path, document: asked.document || null, name: asked.name || null, replace,
+    });
+    window.location.replace(address(workspace.id));
+  } catch (err) {
+    if (err.code === 'exists' || err.code === 'several_documents') askLink(asked);
+    else linkProblem(err.message);
+  }
+}
+
+// Leaves no way back to the link: Back from the workspace is the list.
+const linkOpen = (id) => window.location.replace(address(id));
+
+async function askLink(asked) {
+  linkProblem('');
+  if (!link.dialog.open) link.dialog.showModal();
+  if (!asked.path) {
+    linkShow({});
+    linkProblem('This link names no document: it needs a path.');
+    return;
+  }
+  let found;
+  try {
+    const query = new URLSearchParams(Object.entries(asked).filter(([, value]) => value));
+    found = await getJSON(`api/open?${query}`);
+  } catch (err) {
+    if (err.code === 'several_documents') {
+      // Which of them, and then the same question again.
+      const held = err.detail.workspace;
+      linkShow({
+        what: [['Directory', err.detail.path || asked.path], ['Name', asked.name]],
+        note: ['It holds several documents. Which one is the workspace?',
+          held ? ' Or ' : null,
+          held ? el('a', { href: address(held) }, 'open the workspace it already is') : null,
+          held ? '.' : null],
+        docs: err.detail.documents.map((name) => el('li', {},
+          el('button', { type: 'button', class: 'make doc', 'data-document': name,
+            onclick: () => askLink({ ...asked, document: name }) },
+            el('span', { class: 'doc-name' }, name)))),
+      });
+      return;
+    }
+    linkShow({ what: [['Path', asked.path], ['Document', asked.document], ['Name', asked.name]] });
+    linkProblem(err.message);
+    return;
+  }
+
+  const there = found.existing;
+  const what = [
+    ['Document', found.path ? `${found.path}/${found.document}` : found.document],
+    // A link that gives no name asks for none: the one it has is kept.
+    ['Name', there && !found.differs.name ? there.name : found.name],
+  ];
+  if (!there) {
+    linkShow({
+      what,
+      note: ['Not a workspace yet. Making one changes nothing in the files.'],
+      buttons: [el('button', { type: 'button', class: 'primary', 'data-action': 'make',
+        onclick: () => linkMake(asked, false) }, 'Make the workspace')],
+    });
+  } else if (!found.differs.document && !found.differs.name) {
+    linkShow({
+      what,
+      note: ['Already the workspace ', el('strong', {}, there.name), '.'],
+      buttons: [el('button', { type: 'button', class: 'primary', 'data-action': 'open',
+        onclick: () => linkOpen(there.id) }, 'Open it')],
+    });
+  } else {
+    linkShow({
+      what,
+      note: ['Its directory is already the workspace ', el('strong', {}, there.name),
+        found.differs.document ? ', of ' : '',
+        found.differs.document ? el('strong', {}, there.document) : null,
+        '. One directory is one workspace: open that one as it is, or replace it with ' +
+        'what this link asks for. Replacing keeps its address, deletes no file, and ' +
+        'leaves the conversations where they are.'],
+      buttons: [
+        el('button', { type: 'button', 'data-action': 'replace',
+          onclick: () => linkMake(asked, true) }, 'Replace it'),
+        el('button', { type: 'button', class: 'primary', 'data-action': 'open',
+          onclick: () => linkOpen(there.id) }, `Open “${there.name}”`),
+      ],
+    });
+  }
+  link.foot.querySelector('.primary')?.focus();
+}
+
+// Closed without an answer: off the link's address, so a reload of the list
+// does not ask again.
+link.dialog.addEventListener('close', () => window.history.replaceState(null, '', './'));
+link.dialog.addEventListener('click', (event) => {
+  if (event.target === link.dialog) link.dialog.close();
+});
+
+if (/\/open\/?$/.test(window.location.pathname)) {
+  const asked = new URLSearchParams(window.location.search);
+  askLink({
+    path: (asked.get('path') || '').trim(),
+    document: (asked.get('document') || '').trim(),
+    name: (asked.get('name') || '').trim(),
+  });
+}
+
 // texai's own documents, to try it on: copied under the server's directory
 // the first time, and the same copy opened after.
 for (const button of document.querySelectorAll('[data-example]')) {
@@ -490,7 +630,8 @@ els.find.addEventListener('keydown', (event) => {
 
 refresh();
 setInterval(() => {
-  if (document.visibilityState === 'visible' && !els.picker.open && !overleaf.dialog.open) refresh();
+  if (document.visibilityState === 'visible' && !els.picker.open && !overleaf.dialog.open
+    && !link.dialog.open) refresh();
 }, POLL_MS);
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'visible') refresh();

@@ -561,3 +561,193 @@ def test_a_path_given_whole_is_taken_when_it_is_under_the_servers_directory(
     outside = paper(tmp_path / "elsewhere")
     refused = client.post("/api/workspaces", json={"path": str(outside), "document": None})
     assert refused.status_code == 403 and refused.json()["detail"]["error"] == "outside"
+
+
+# ------------------------------------------------------- a link to a document
+
+
+def test_a_link_to_a_document_asks_and_makes_nothing(registry: Registry, base: Path):
+    """What an agent hands over: followed, it is the page with a question on it."""
+    with client_for(hub_for(registry)) as client:
+        page = client.get("/open", params={"path": "alpha", "name": "First paper"})
+        assert page.status_code == 200 and 'id="link"' in page.text
+        # Asked from where it is, as the list is: /open is beside it.
+        assert 'src="static/home.js"' in page.text
+
+        asked = client.get("/api/open", params={"path": "alpha", "name": "First  paper"}).json()
+        assert asked["path"] == "alpha" and asked["document"] == "main.tex"
+        assert asked["name"] == "First paper" and asked["existing"] is None
+        # Neither following it nor asking about it made anything.
+        assert client.get("/api/workspaces").json()["workspaces"] == []
+
+        # A whole path is the same document, and one outside is refused as ever.
+        whole = client.get("/api/open", params={"path": str(base / "alpha" / "main.tex")}).json()
+        assert whole["path"] == "alpha" and whole["name"] == "alpha"
+        outside = client.get("/api/open", params={"path": str(base.parent)})
+        assert outside.status_code == 403 and outside.json()["detail"]["error"] == "outside"
+        assert client.get("/api/open").status_code == 422
+
+
+def test_a_link_to_what_is_a_workspace_already_says_so_and_what_would_change(
+    registry: Registry, base: Path
+):
+    (base / "alpha" / "talk.tex").write_text("\\documentclass{beamer}\n\\begin{document}\\end{document}\n")
+    with client_for(hub_for(registry)) as client:
+        client.post("/api/workspaces", json={"path": "alpha"})
+
+        same = client.get("/api/open", params={"path": "alpha"}).json()
+        assert same["existing"]["id"] == "alpha"
+        assert same["differs"] == {"document": False, "name": False}
+
+        named = client.get("/api/open", params={"path": "alpha", "name": "Alpha, again"}).json()
+        assert named["differs"] == {"document": False, "name": True}
+
+        other = client.get("/api/open", params={"path": "alpha", "document": "talk.tex"}).json()
+        assert other["existing"]["document"] == "main.tex"
+        assert other["document"] == "talk.tex"
+        assert other["differs"] == {"document": True, "name": False}
+
+
+def test_replacing_a_workspace_keeps_its_address_and_stops_the_old_one(
+    registry: Registry, base: Path
+):
+    (base / "alpha" / "talk.tex").write_text("\\documentclass{beamer}\n\\begin{document}\\end{document}\n")
+    hub = hub_for(registry)
+    with client_for(hub) as client:
+        client.post("/api/workspaces", json={"path": "alpha"})
+        assert client.get("/w/alpha/").status_code == 200 and "alpha" in hub._sessions
+        ask = {"path": "alpha", "document": "talk.tex", "name": "The talk"}
+
+        # Not without being told to.
+        refused = client.post("/api/workspaces", json=ask)
+        assert refused.status_code == 409 and refused.json()["detail"]["workspace"] == "alpha"
+
+        made = client.post("/api/workspaces", json={**ask, "replace": True})
+        assert made.status_code == 201
+        workspace = made.json()["workspace"]
+        assert workspace["id"] == "alpha" and workspace["name"] == "The talk"
+        assert workspace["document"] == "talk.tex" and workspace["open"] is False
+        assert "alpha" not in hub._sessions
+        assert [w["id"] for w in client.get("/api/workspaces").json()["workspaces"]] == ["alpha"]
+        assert (base / "alpha" / "main.tex").is_file()
+
+        # With nothing there to replace, it is made like any other.
+        fresh = client.post("/api/workspaces", json={"path": "beta", "replace": True})
+        assert fresh.status_code == 201 and fresh.json()["workspace"]["id"] == "beta"
+
+
+def test_a_workspace_at_work_is_not_replaced_under_the_agent(registry: Registry):
+    hub = hub_for(registry)
+    with client_for(hub) as client:
+        client.post("/api/workspaces", json={"path": "alpha"})
+        client.get("/w/alpha/")
+        hub._sessions["alpha"].app.state.turns._task = _Running()
+        refused = client.post("/api/workspaces", json={"path": "alpha", "name": "x", "replace": True})
+        assert refused.status_code == 409 and refused.json()["detail"]["error"] == "busy"
+        assert "alpha" in hub._sessions
+        hub._sessions["alpha"].app.state.turns._task = None
+
+
+def test_a_link_to_several_documents_asks_which(registry: Registry, base: Path):
+    crowded = base / "crowded"
+    crowded.mkdir()
+    for name in ("draft.tex", "reply.tex"):
+        (crowded / name).write_text("\\documentclass{article}\n\\begin{document}x\\end{document}\n")
+    with client_for(hub_for(registry)) as client:
+        asked = client.get("/api/open", params={"path": "crowded"})
+        detail = asked.json()["detail"]
+        assert asked.status_code == 409 and detail["error"] == "several_documents"
+        assert detail["documents"] == ["draft.tex", "reply.tex"] and "workspace" not in detail
+
+        client.post("/api/workspaces", json={"path": "crowded", "document": "draft.tex"})
+        again = client.get("/api/open", params={"path": "crowded"}).json()["detail"]
+        assert again["workspace"] == "crowded"
+
+
+def test_an_agent_is_told_how_a_link_is_written(registry: Registry, base: Path):
+    with client_for(hub_for(registry)) as client:
+        told = client.get("/agent-skill")
+        assert told.status_code == 200 and told.headers["content-type"].startswith("text/markdown")
+        assert told.text.startswith("---\nname: texai-open\n")
+        assert "http://127.0.0.1/open?path=<path>" in told.text and str(base) in told.text
+
+
+def test_the_skill_is_given_without_the_token_but_not_where_the_papers_are(
+    registry: Registry, base: Path
+):
+    access = Access.create(port=8765, allow=[NAME], token=TOKEN)
+    with client_for(hub_for(registry, access), NAME) as client:
+        stranger = client.get("/agent-skill", headers={"x-forwarded-proto": "https"})
+        assert stranger.status_code == 200
+        # Written for the address it was asked at, so the links in it work from there.
+        assert f"https://{NAME}/open?path=" in stranger.text
+        assert str(base) not in stranger.text and TOKEN not in stranger.text
+        # The link itself is behind the door, and comes back to itself once through.
+        sent = client.get("/open?path=alpha&name=A%20paper", headers=PAGE, follow_redirects=False)
+        assert sent.status_code == 303
+        assert sent.headers["location"] == "/signin?next=/open%3Fpath%3Dalpha%26name%3DA%2Bpaper"
+        assert client.get("/api/open", params={"path": "alpha"}).status_code == 401
+
+        known = client.get("/agent-skill", headers={"authorization": f"Bearer {TOKEN}"})
+        assert str(base) in known.text and TOKEN not in known.text
+
+
+# ------------------------------------------- another document of the project
+
+
+def test_a_workspace_can_be_made_the_workspace_of_another_of_its_documents(
+    registry: Registry, base: Path
+):
+    document = "\\documentclass{beamer}\n\\begin{document}\\end{document}\n"
+    (base / "alpha" / "talk.tex").write_text(document)
+    (base / "alpha" / "slides").mkdir()
+    (base / "alpha" / "slides" / "seminar.tex").write_text(document)
+    (base / "alpha" / "slides" / "part.tex").write_text("\\section{Not a document}\n")
+    (base / "alpha" / ".hidden").mkdir()
+    (base / "alpha" / ".hidden" / "old.tex").write_text(document)
+    hub = hub_for(registry)
+    with client_for(hub) as client:
+        client.post("/api/workspaces", json={"path": "alpha"})
+        assert client.get("/w/alpha/api/info").json()["rootTex"] == "main.tex"
+
+        listed = client.get("/api/workspaces/alpha/documents").json()
+        assert listed == {
+            "current": "main.tex",
+            "documents": ["main.tex", "talk.tex", "slides/seminar.tex"],
+        }
+
+        changed = client.patch("/api/workspaces/alpha", json={"document": "talk.tex"})
+        assert changed.status_code == 200 and changed.json()["workspace"]["document"] == "talk.tex"
+        # Stopped, and started on the other document when next asked for.
+        assert "alpha" not in hub._sessions
+        info = client.get("/w/alpha/api/info").json()
+        assert info["rootTex"] == "talk.tex" and info["root"] == str(base / "alpha")
+
+        # One further down is still of this project: the same root, and so
+        # the same conversation and the same address.
+        client.patch("/api/workspaces/alpha", json={"document": "slides/seminar.tex"})
+        info = client.get("/w/alpha/api/info").json()
+        assert info["rootTex"] == "slides/seminar.tex" and info["root"] == str(base / "alpha")
+        assert registry.get("alpha").root == base / "alpha"
+
+        for document_, status in [("../beta/main.tex", 400), ("nothing.tex", 404), ("main.pdf", 400)]:
+            refused = client.patch("/api/workspaces/alpha", json={"document": document_})
+            assert refused.status_code == status, document_
+        assert registry.get("alpha").document == base / "alpha" / "slides" / "seminar.tex"
+
+
+def test_a_workspaces_context_folders_are_held_to_the_servers_directory(
+    registry: Registry, base: Path, tmp_path: Path
+):
+    (base / "library").mkdir()
+    (tmp_path / "elsewhere").mkdir()
+    with client_for(hub_for(registry)) as client:
+        client.post("/api/workspaces", json={"path": "alpha"})
+        assert client.get("/w/alpha/api/context").json() == {"folders": [], "limit": str(base)}
+        added = client.post("/w/alpha/api/context", json={"path": "library"})
+        assert [f["name"] for f in added.json()["folders"]] == ["library"]
+        refused = client.post("/w/alpha/api/context", json={"path": str(tmp_path / "elsewhere")})
+        assert refused.status_code == 403
+        # Each workspace has its own.
+        client.post("/api/workspaces", json={"path": "beta"})
+        assert client.get("/w/beta/api/context").json()["folders"] == []

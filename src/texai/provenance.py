@@ -32,6 +32,7 @@ from pathlib import Path
 from typing import Any, Mapping
 from urllib.parse import quote as url_quote
 
+from . import context
 from .annotations import SOURCE, Annotation, parse_body
 from .config import AppConfig
 from .navigate import LocateError, locate
@@ -49,6 +50,7 @@ __all__ = [
     "source_from_dict",
     "source_ref",
     "serve_path",
+    "shown_path",
 ]
 
 PAPERS_DIR = "papers"
@@ -155,6 +157,12 @@ def serve_path(config: AppConfig, path: str) -> Path:
     Inside the root, and not under a hidden directory: ``.git`` and ``.texai``
     are the tools' business, and a ``.env`` has no reason to be peeked at.
     """
+    if path.startswith(context.SIGIL):
+        # In a context folder, by its name there (see texai.context).
+        try:
+            return context.resolve(config.root, path)
+        except context.ContextError as exc:
+            raise ProvenanceError(str(exc)) from exc
     try:
         resolved = ensure_inside_root(path, config.root)
     except PathOutsideRootError as exc:
@@ -163,6 +171,15 @@ def serve_path(config: AppConfig, path: str) -> Path:
     if any(part.startswith(".") for part in relative.parts):
         raise ProvenanceError(f"{path} is hidden")
     return resolved
+
+
+def shown_path(config: AppConfig, path: Path) -> str:
+    """A served file as it is named: from the project's root, or ``~name/…``
+    for one in a context folder."""
+    try:
+        return to_project_relative(path, config.root)
+    except PathOutsideRootError:
+        return context.display(config.root, path) or path.name
 
 
 def _file_url(relative: str) -> str:
@@ -218,7 +235,7 @@ def _resolve_file(config: AppConfig, ref: SourceRef) -> dict[str, Any]:
         return {"view": "missing", "problem": str(exc)}
     if not path.is_file():
         return {"view": "missing", "problem": f"No file {ref.target} in the project."}
-    relative = to_project_relative(path, config.root)
+    relative = shown_path(config, path)
     suffix = path.suffix.lower()
     if suffix == ".pdf":
         return {"view": "pdf", "url": _file_url(relative), "path": relative}
@@ -242,7 +259,8 @@ def _resolve_paper(config: AppConfig, ref: SourceRef) -> dict[str, Any]:
     expected = folder / f"{ref.target}.pdf"
     answer: dict[str, Any] = {"bib": _bib_entry(config, ref.target)}
 
-    path: Path | None = expected if expected.is_file() else None
+    # In the project's own papers/, or failing that in a context folder.
+    path: Path | None = expected if expected.is_file() else context.paper_file(config.root, ref.target)
     sha = file_sha(path) if path is not None else ""
     if ref.sha and not sha.startswith(ref.sha):
         # Not the file the quote was taken from, or no file by that name: the
@@ -265,7 +283,7 @@ def _resolve_paper(config: AppConfig, ref: SourceRef) -> dict[str, Any]:
             problem=f"No {PAPERS_DIR}/{ref.target}.pdf yet: put the paper there, named after its key.",
         )
         return answer
-    relative = to_project_relative(path, config.root)
+    relative = shown_path(config, path)
     answer.update(view="pdf", url=_file_url(relative), path=relative, sha=sha)
     return answer
 

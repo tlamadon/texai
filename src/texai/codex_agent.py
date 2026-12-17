@@ -30,7 +30,7 @@ from contextlib import AsyncExitStack
 from pathlib import Path
 from typing import Any
 
-from . import transcript
+from . import context, transcript
 from .agent import AgentUnavailable, TurnOutcome, _relative
 from .config import AppConfig
 from .events import EventBus
@@ -314,6 +314,14 @@ class CodexSession:
         if session:
             self.resume(session)
 
+    async def reopen(self) -> None:
+        """Close the thread, to be resumed by the next turn with what has
+        changed since: the folders it is told of."""
+        session = self._session_id
+        await self.stop()
+        if session:
+            self.resume(session)
+
     def resume(self, session_id: str | None) -> None:
         """Make the next start continue this thread (None: a new one)."""
         self._resume = session_id
@@ -402,7 +410,7 @@ class CodexSession:
                 cwd=str(self.config.root),
                 sandbox=Sandbox.workspace_write,
                 approval_mode=ApprovalMode.deny_all,
-                developer_instructions=CODEX_INSTRUCTIONS,
+                developer_instructions=CODEX_INSTRUCTIONS + context.prompt_note(self.config.root),
                 config=_thread_config(self.tools_url, self.effort),
                 **({"model": self.model} if self.model else {}),
             )

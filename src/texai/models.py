@@ -235,6 +235,15 @@ class SessionSwitch(BaseModel):
     session_id: str | None = Field(default=None, alias="sessionId", max_length=200)
 
 
+class ContextAdd(BaseModel):
+    """A folder for the project to draw on (see texai.context)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    path: str = Field(min_length=1, max_length=4096)
+    name: str | None = Field(default=None, max_length=64)
+
+
 class AgentSettings(BaseModel):
     """The model and effort for the agent's next turns; null for its own default."""
 
@@ -367,6 +376,8 @@ class WorkspaceCreate(BaseModel):
     name: str | None = Field(default=None, max_length=200)
     # Which .tex, where the directory holds several documents.
     document: str | None = Field(default=None, max_length=255)
+    # In the place of the workspace its directory already is, where it is one.
+    replace: bool = False
 
 
 class WorkspaceFromOverleaf(BaseModel):
@@ -396,3 +407,5 @@ class WorkspaceChange(BaseModel):
 
     name: str | None = Field(default=None, max_length=200)
     putAway: bool | None = None
+    # Another document of its project, from the project's directory down.
+    document: str | None = Field(default=None, max_length=1024)

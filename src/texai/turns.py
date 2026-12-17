@@ -833,6 +833,15 @@ class TurnController:
             )
         self.bus.publish("session_switched", sessionId=session_id)
 
+    async def reopen_agent(self) -> None:
+        """Have the next turn open its session anew: the folders the agent
+        may read are fixed when one connects. The conversation carries on."""
+        if self.busy:
+            raise TurnBusy("an agent turn is running; stop it or wait before changing its folders")
+        reopen = getattr(self.agent, "reopen", None)
+        if reopen is not None:
+            await reopen()
+
     async def configure_agent(self, model: str | None, effort: str | None) -> None:
         """Use another model or effort from the next turn (None: the default).
 

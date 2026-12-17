@@ -22,7 +22,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable
 
-from . import transcript
+from . import context, transcript
 from .config import AppConfig
 from .timing import AgentClock
 from .events import EventBus
@@ -98,6 +98,9 @@ ALLOWED_TOOLS = [
 # out; pages are read by texai's own tool, which goes only to the public
 # internet. Its search is let in for a session that has someone to ask (see
 # texai.web), and every search is put to them first.
+# The file tools that change a file, each naming it as `file_path` or
+# `notebook_path`.
+WRITING_TOOLS = ("Write", "Edit", "NotebookEdit")
 DISALLOWED_TOOLS = ["Bash", "WebFetch", "WebSearch", "Task", "KillShell", "BashOutput"]
 WEB_SEARCH = "WebSearch"
 WEB_TOOLS = ["mcp__texai__read_web_page", "mcp__texai__download_paper"]
@@ -215,6 +218,37 @@ def create_agent(
     if kind != "claude":
         raise ValueError(f"unknown agent {kind!r}; expected one of {', '.join(AGENT_KINDS)}")
     return AgentSession(config, bus, model=model, effort=effort)
+
+
+def keep_to_project(root: Path) -> Any:
+    """The hook asked before a file is written: only the project is written
+    to. With context folders within reach of the file tools, this is what
+    keeps them read from and nothing more."""
+
+    async def gate(hook_input: Any, _tool_use_id: str | None, _context: Any) -> dict[str, Any]:
+        given = hook_input.get("tool_input") if isinstance(hook_input, dict) else None
+        named = (given or {}).get("file_path") or (given or {}).get("notebook_path") or ""
+        try:
+            target = Path(str(named)).expanduser()
+            target = (target if target.is_absolute() else root / target).resolve()
+            # A file in the project; no file named is not one.
+            inside = bool(named) and root in target.parents
+        except (OSError, ValueError):
+            inside = False
+        if inside:
+            return {}
+        return {
+            "hookSpecificOutput": {
+                "hookEventName": "PreToolUse",
+                "permissionDecision": "deny",
+                "permissionDecisionReason": (
+                    f"{named} is outside the project. Context folders are read from, "
+                    "never written to."
+                ),
+            }
+        }
+
+    return gate
 
 
 def _relative(path_value: Any, root: Path) -> str:
@@ -667,6 +701,14 @@ class AgentSession:
         if session:
             self.resume(session)
 
+    async def reopen(self) -> None:
+        """Close the session behind the conversation, to be opened again by
+        the next turn with what has changed since: the folders it may read."""
+        session = self.session_id
+        await self.stop()
+        if session:
+            self.resume(session)
+
     def resume(self, session_id: str | None) -> None:
         """Make the next start continue this conversation (None: a new one)."""
         self._resume = session_id
@@ -766,17 +808,25 @@ class AgentSession:
         # search, behind a hook that asks before each one, and texai's own
         # tools for reading a page and fetching a paper.
         web = self.web is not None
-        extra: dict[str, Any] = {}
+        gates: list[Any] = []
         if web:
-            extra["hooks"] = {
-                "PreToolUse": [
-                    HookMatcher(
-                        matcher=WEB_SEARCH,
-                        hooks=[search_gate(lambda: self.web, lambda: self.turn_id)],
-                        timeout=HOOK_SECONDS,
-                    )
-                ]
-            }
+            gates.append(
+                HookMatcher(
+                    matcher=WEB_SEARCH,
+                    hooks=[search_gate(lambda: self.web, lambda: self.turn_id)],
+                    timeout=HOOK_SECONDS,
+                )
+            )
+        # The folders the project draws on (see texai.context): within reach
+        # of the file tools, and read from only.
+        drawn_on = [f.path for f in context.folders(self.config.root) if f.path.is_dir()]
+        if drawn_on:
+            gates.append(
+                HookMatcher(matcher="|".join(WRITING_TOOLS), hooks=[keep_to_project(self.config.root)])
+            )
+        extra: dict[str, Any] = {"hooks": {"PreToolUse": gates}} if gates else {}
+        if drawn_on:
+            extra["add_dirs"] = [str(path) for path in drawn_on]
         return ClaudeAgentOptions(
             cwd=str(self.config.root),
             mcp_servers={
@@ -809,7 +859,7 @@ class AgentSession:
             system_prompt={
                 "type": "preset",
                 "preset": "claude_code",
-                "append": SYSTEM_PROMPT_APPEND,
+                "append": SYSTEM_PROMPT_APPEND + context.prompt_note(self.config.root),
             },
             **({"model": self.model} if self.model else {}),
             **({"effort": self.effort} if self.effort else {}),

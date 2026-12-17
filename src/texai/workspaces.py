@@ -49,6 +49,10 @@ WORKSPACES_FILENAME = "workspaces.json"
 TOKEN_FILENAME = "token"
 
 MAX_NAME = 80
+# Where a project's other documents are looked for, and how many are listed.
+DOCUMENT_DEPTH = 3
+MAX_DOCUMENTS = 60
+_NOT_SOURCES = frozenset({"node_modules", "__pycache__", "build", "out", "_minted"})
 # A directory with more subdirectories than this is not one to pick from by eye.
 MAX_LISTED = 400
 # Shorter than this keeps no one out.
@@ -171,8 +175,14 @@ class Workspace:
         pdf = self.options.get("pdf")
         try:
             # A PDF named by hand is named from the project, as --pdf is.
-            return discover(self.document, pdf=self.root / pdf if pdf else None)
-        except DiscoveryError as exc:
+            found = discover(self.document, pdf=self.root / pdf if pdf else None)
+            if found.root != self.root and self.root in found.root.parents:
+                # A document further down in the project (see Registry.retarget):
+                # the project is still the workspace's, and so is everything
+                # kept with it.
+                found = discover(self.document, root=self.root, pdf=found.pdf)
+            return found
+        except (DiscoveryError, PathOutsideRootError) as exc:
             raise WorkspaceError("document_gone", str(exc), status=409) from exc
 
 
@@ -266,10 +276,10 @@ class Registry:
             )
         return target
 
-    def create(self, path: str, name: str | None = None, document: str | None = None) -> Workspace:
-        """Make a workspace of the document at ``path``, a directory or a .tex
-        under the server's directory. ``document`` names the .tex in a
-        directory that holds several."""
+    def _locate(self, path: str, document: str | None = None) -> Layout:
+        """The document at ``path``, a directory or a .tex under the server's
+        directory, and the project it belongs to. ``document`` names the .tex
+        in a directory that holds several."""
         target = self._resolve(path)
         if document:
             if not target.is_dir() or Path(document).name != document:
@@ -281,11 +291,16 @@ class Registry:
         if target.is_dir():
             found = documents_in(target)
             if len(found) > 1 and not any(tex.name == "main.tex" for tex in found):
+                # Which of them is not known, but whether the directory is a
+                # workspace already is: said with the question.
+                held = next((w for w in self._load() if w.root == target and self._mine(w)), None)
                 raise WorkspaceError(
                     "several_documents",
                     f"Several documents in {self.shown(target) or target.name}: which one?",
                     status=409,
                     documents=[tex.name for tex in found],
+                    path=self.shown(target),
+                    **({"workspace": held.id} if held is not None else {}),
                 )
         try:
             layout = discover(target)
@@ -304,19 +319,54 @@ class Registry:
                 f"That document's project is {layout.root}, which is not under {self.base}.",
                 status=403,
             )
+        return layout
 
+    def find(
+        self, path: str, name: str | None = None, document: str | None = None
+    ) -> tuple[Layout, str, Workspace | None]:
+        """What making a workspace of ``path`` would come to, without making
+        it: the document found, what it would be called, and the workspace
+        its directory already is, if it is one."""
+        layout = self._locate(path, document)
+        assert layout.tex is not None
+        held = next((w for w in self._load() if w.root == layout.root), None)
+        return layout, _clean_name(name or "") or layout.root.name or layout.tex.stem, held
+
+    def create(
+        self,
+        path: str,
+        name: str | None = None,
+        document: str | None = None,
+        replace: bool = False,
+    ) -> Workspace:
+        """Make a workspace of the document at ``path``, a directory or a .tex
+        under the server's directory. ``document`` names the .tex in a
+        directory that holds several.
+
+        One directory is one workspace. ``replace`` makes this one in the
+        place of the one its directory already is: the same address, so a
+        bookmark goes on working, with this document and this name."""
+        layout, name, held = self.find(path, name, document)
+        assert layout.tex is not None
         everything = self._load()
-        for other in everything:
-            if other.root == layout.root:
+        now = time.time()
+        if held is not None:
+            if not replace or not self._mine(held):
                 raise WorkspaceError(
                     "exists",
                     f"{self.shown(layout.root) or layout.root.name} is already the workspace "
-                    f"“{other.name}”. One directory is one workspace.",
+                    f"“{held.name}”. One directory is one workspace.",
                     status=409,
-                    workspace=other.id,
+                    workspace=held.id,
                 )
+            # How the old document was built went with the old document.
+            workspace = Workspace(
+                id=held.id, name=name, document=layout.tex, root=layout.root,
+                created=held.created, used=now,
+            )
+            self._save([workspace if other.id == held.id else other for other in everything])
+            return workspace
 
-        name = _clean_name(name or "") or layout.root.name or layout.tex.stem
         taken = {other.id for other in everything}
         base_id = _slug(name)
         workspace_id = base_id
@@ -324,7 +374,6 @@ class Registry:
             if workspace_id not in taken:
                 break
             workspace_id = f"{base_id}-{n}"
-        now = time.time()
         workspace = Workspace(
             id=workspace_id, name=name, document=layout.tex, root=layout.root, created=now, used=now
         )
@@ -350,6 +399,48 @@ class Registry:
         if not name:
             raise WorkspaceError("no_name", "A workspace needs a name.")
         return self._change(workspace_id, name=name)
+
+    def documents(self, workspace_id: str) -> list[str]:
+        """The documents of a workspace's project, any of which it could be
+        the workspace of: each .tex with a ``\\documentclass``, in its
+        directory and a few below, named from the directory down."""
+        root = self.get(workspace_id).root
+        found: list[str] = []
+        for directory, names, _ in os.walk(root):
+            where = Path(directory)
+            depth = len(where.relative_to(root).parts)
+            names[:] = sorted(
+                name for name in names
+                if depth < DOCUMENT_DEPTH and not name.startswith(".") and name not in _NOT_SOURCES
+            )
+            found.extend(tex.relative_to(root).as_posix() for tex in documents_in(where))
+            if len(found) >= MAX_DOCUMENTS:
+                break
+        return found[:MAX_DOCUMENTS]
+
+    def retarget(self, workspace_id: str, document: str) -> Workspace:
+        """Make a workspace the workspace of another document in its project.
+
+        The project stays what it was, so its conversation, its context
+        folders and its address do. How the old document was built went with
+        the old document."""
+        workspace = self.get(workspace_id)
+        target = (workspace.root / document).resolve()
+        if not _inside(target, workspace.root) or target.suffix.lower() != ".tex":
+            raise WorkspaceError("bad_document", "Name a .tex in this workspace's project.")
+        if not target.is_file():
+            raise WorkspaceError("no_such_path", f"No such document: {document}", status=404)
+        options = {
+            key: value for key, value in workspace.options.items()
+            if key not in ("pdf", "build_cmd", "build_dir")
+        }
+        changed = self._change(workspace_id, document=target, options=options, used=time.time())
+        try:
+            changed.layout()
+        except WorkspaceError:
+            self._change(workspace_id, document=workspace.document, options=workspace.options)
+            raise
+        return changed
 
     def put_away(self, workspace_id: str, away: bool) -> Workspace:
         """Take a workspace off the page, or bring it back. Nothing is deleted."""

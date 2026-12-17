@@ -20,6 +20,7 @@ import unicodedata
 from pathlib import Path
 from typing import Any
 
+from . import context
 from .config import AppConfig
 from .provenance import (
     PAPERS_DIR,
@@ -28,6 +29,7 @@ from .provenance import (
     file_sha,
     parse_source,
     serve_path,
+    shown_path,
 )
 
 __all__ = ["READ_PAPER_DESCRIPTION", "READ_PAPER_SCHEMA", "fold", "read_paper"]
@@ -53,8 +55,8 @@ READ_PAPER_DESCRIPTION = """
 Read a paper, or any PDF in the project, as text — or find a passage in it.
 Use this for every PDF: the Read tool cannot open most of them.
 
-`target` is `@key` for papers/<key>.pdf (the bib key), or a project path to a
-PDF. `pages` picks pages, as "3", "3-6" or "2,5", in the PDF file's own count
+`target` is `@key` for papers/<key>.pdf (the bib key), a project path to a
+PDF, or `~name/path` for one in a context folder. `pages` picks pages, as "3", "3-6" or "2,5", in the PDF file's own count
 (1 is the first page of the file, as `p.N` in a `%@src` means); without it you
 get the document from the start, as much as fits. `find` is a passage to look
 for: the answer says which page it is on and how the text reads there, and
@@ -153,7 +155,11 @@ def _locate(config: AppConfig, target: str) -> tuple[Path, str | None]:
     if ref.type == "paper":
         path = config.root / PAPERS_DIR / f"{ref.target}.pdf"
         if not path.is_file():
-            raise ProvenanceError(f"No {PAPERS_DIR}/{ref.target}.pdf. {_available(config)}")
+            # Not in the project's own: perhaps in a folder it draws on.
+            elsewhere = context.paper_file(config.root, ref.target)
+            if elsewhere is None:
+                raise ProvenanceError(f"No {PAPERS_DIR}/{ref.target}.pdf. {_available(config)}")
+            path = elsewhere
         return path, ref.target
     path = serve_path(config, ref.target)
     if not path.is_file():
@@ -238,7 +244,7 @@ def read_paper(config: AppConfig, target: str, pages: str = "", find: str = "") 
     except ProvenanceError as exc:
         return f"Could not read that: {exc}"
 
-    relative = path.relative_to(config.root).as_posix()
+    relative = shown_path(config, path)
     sha = file_sha(path)[:SHA_SHOWN]
     count = len(texts)
     head = [f"{relative} — {count} page{'s' if count != 1 else ''}, sha:{sha}"]

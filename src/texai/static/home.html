@@ -105,6 +105,22 @@
     </form>
   </dialog>
 
+  <!-- A link to a document (open?path=…): asked about before anything is made. -->
+  <dialog id="link" class="picker link" aria-labelledby="link-title">
+    <form method="dialog">
+      <div class="picker-head">
+        <h2 id="link-title">Open a document</h2>
+        <button type="submit" class="ghost icon" value="cancel" aria-label="Close">&times;</button>
+      </div>
+      <p class="picker-lede">A link asks for a workspace of:</p>
+      <dl id="link-what" class="link-what"></dl>
+      <p id="link-note" class="link-note" hidden></p>
+      <ul id="link-docs" class="picker-docs link-docs" hidden></ul>
+      <p id="link-problem" class="picker-problem" role="alert" hidden></p>
+      <div id="link-foot" class="overleaf-foot"></div>
+    </form>
+  </dialog>
+
   <div id="toast-stack" class="toast-stack" aria-live="polite"></div>
   <script type="module" src="static/home.js"></script>
 </body>

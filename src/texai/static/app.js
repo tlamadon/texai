@@ -20,6 +20,7 @@ import { ParagraphGuide } from './paraguide.js';
 import { AnnotationLayer } from './annotations.js';
 import { PeekPanel } from './peek.js';
 import { ProjectSources } from './project.js';
+import { ProjectSettings } from './folders.js';
 import { ScrollSync } from './sync.js';
 import { Picker } from './pick.js';
 import { SlideBlocks } from './slides.js';
@@ -473,6 +474,8 @@ document.getElementById('settings-signin').addEventListener('click', () => {
   setLayout(panelVisible ? currentLayout() : lastBeside);
   chat.signIn?.toggle();
 });
+
+const projectSettings = new ProjectSettings();
 
 function showProject(info) {
   const facts = [
@@ -1321,6 +1324,7 @@ async function boot() {
   try {
     const info = await getJSON('api/info');
     showProject(info);
+    projectSettings.set(info);
     els.pdfName.textContent = info.pdf;
     els.pdfName.title = `${info.root}/${info.pdf}`;
     els.download.download = info.pdf.split('/').pop();

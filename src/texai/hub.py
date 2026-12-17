@@ -8,6 +8,8 @@ behind a page that lists them:
 * ``/`` is the list, where a workspace is opened, made, renamed or put away;
 * ``/w/<id>/`` is a workspace: the same page ``texai main.tex`` serves at
   ``/``, asking for everything relative to where it is;
+* ``/open?path=...`` is a link to a document, which asks before it makes a
+  workspace of it, and ``/agent-skill`` tells an agent how to write one;
 * the door is here, once, for all of them: the names answered to, the access
   token, and a page to give it on (texai.signin).
 
@@ -62,9 +64,15 @@ from .signin import (
 from .update import Restart, UpdateCheck, UpdateRefused, apply_update
 from .workspaces import Registry, Workspace, WorkspaceError
 
-__all__ = ["WORKSPACE_PREFIX", "Hub", "Settings", "create_hub"]
+__all__ = ["OPEN_PATH", "SKILL_PATH", "WORKSPACE_PREFIX", "Hub", "Settings", "create_hub"]
 
 WORKSPACE_PREFIX = "/w"
+# A link to a document: asks, on the page of workspaces, whether to make a
+# workspace of it or open the one it already is. What an agent hands over
+# when it has written something to be looked at.
+OPEN_PATH = "/open"
+# How such a link is written, for an agent to read.
+SKILL_PATH = "/agent-skill"
 # Signed in once on a device is signed in: the token does not change, and a
 # browser keeps no cookie much longer than this whatever it is told.
 COOKIE_SECONDS = 365 * 86400
@@ -216,6 +224,9 @@ class Hub:
             access=self.access,
             guarded=False,
             workspace=lambda: self.told(workspace_id),
+            # A folder to draw on is held to the server's directory, as a
+            # workspace is: the page may be open on another machine.
+            context_limit=self.registry.base,
         )
 
     async def app_for(self, workspace_id: str) -> FastAPI:
@@ -283,6 +294,51 @@ def _secure(request: Request) -> bool:
     """Whether the browser reached this over HTTPS, here or at a proxy in front."""
     forwarded = request.headers.get("x-forwarded-proto", "").split(",")[0].strip().lower()
     return forwarded == "https" or request.url.scheme == "https"
+
+
+def _skill(address: str, base: Path | None) -> str:
+    """How a link to a document is written, as a skill an agent can keep.
+
+    ``address`` is the server as whoever asked reached it, so the links made
+    from this are ones that same reader can follow. ``base`` is left out for
+    a reader who has not shown the token: where the papers are on this
+    machine is not a stranger's to know.
+    """
+    under = f"`{base}`" if base is not None else "the directory the server was started on"
+    return f"""---
+name: texai-open
+description: Hand the user a link that opens a LaTeX document in texai, as a workspace with its PDF, its source and an agent. Use after writing or changing a LaTeX document the user will want to look at, or when asked to open one in texai.
+---
+
+# Opening a document in texai
+
+texai is running at {address} and shows LaTeX documents that are under
+{under}. To have the user open one, give them a link:
+
+    {address}{OPEN_PATH}?path=<path>&document=<file.tex>&name=<name>
+
+- `path` (required): the directory of the document, or the `.tex` itself.
+  Absolute, or relative to the server's directory. It must be under that
+  directory; anything else is refused.
+- `document` (optional): the `.tex` to open, by file name alone, when `path`
+  is a directory that holds several and none of them is `main.tex`.
+- `name` (optional): what the workspace is called. Its directory's name
+  when left out.
+
+Percent-encode each value: a space is `%20`, a `/` inside a value may stay.
+
+    {address}{OPEN_PATH}?path=papers/wages&name=Wage%20paper
+    {address}{OPEN_PATH}?path=talks/2026&document=job-talk.tex
+
+The link changes nothing by being followed. It shows the user what it would
+open and asks first: make the workspace, open the one that directory already
+is, or replace that one with the document and name of the link. So make the
+link, give it to the user as it is, and do not fetch it yourself: fetching
+it opens nothing.
+
+One directory is one workspace. For two documents in the same directory, the
+second link will offer to replace the first's workspace.
+"""
 
 
 def _problem_page(title: str, message: str, home: str) -> str:
@@ -369,10 +425,11 @@ def create_hub(hub: Hub) -> FastAPI:
         path = request.url.path
         if access.token is None or path == SIGNIN_PATH:
             return await call_next(request)
-        if request.method == "GET" and path in PUBLIC_PATHS:
+        if request.method == "GET" and (path in PUBLIC_PATHS or path == SKILL_PATH):
             # The icon and the manifest, which a phone asks for without the
             # cookie. Only the server's own: a workspace's copy is behind the
-            # door, since asking for anything of a workspace starts it.
+            # door, since asking for anything of a workspace starts it. And
+            # how a link is written, which an agent asks for without it too.
             return await call_next(request)
 
         if not carries_token(request):
@@ -456,6 +513,24 @@ def create_hub(hub: Hub) -> FastAPI:
     async def home() -> FileResponse:
         return FileResponse(STATIC_DIR / "home.html", headers=NO_STORE)
 
+    @app.get(OPEN_PATH, include_in_schema=False)
+    async def open_link() -> FileResponse:
+        """A link to a document. The same page, which reads what the link
+        asks for from its address and asks before doing any of it: following
+        a link is not yet meaning to, and a link can come from anywhere."""
+        return FileResponse(STATIC_DIR / "home.html", headers=NO_STORE)
+
+    @app.get(SKILL_PATH, include_in_schema=False)
+    async def skill(request: Request) -> Response:
+        scheme = "https" if _secure(request) else "http"
+        host = request.headers.get("host") or access.url("", with_token=False).split("://", 1)[-1]
+        known = access.token is None or carries_token(request)
+        return Response(
+            _skill(f"{scheme}://{host}", registry.base if known else None),
+            media_type="text/markdown; charset=utf-8",
+            headers=NO_STORE,
+        )
+
     @app.get(MANIFEST_PATH, include_in_schema=False)
     async def manifest() -> JSONResponse:
         """The whole server is the application: the list, and every workspace."""
@@ -500,9 +575,49 @@ def create_hub(hub: Hub) -> FastAPI:
     async def list_workspaces() -> dict[str, Any]:
         return await asyncio.to_thread(listing)
 
+    @app.get("/api/open")
+    async def what_a_link_asks(
+        path: str, document: str | None = None, name: str | None = None
+    ) -> dict[str, Any]:
+        """What a link to a document would come to, for the page to ask
+        about. Nothing is made, and nothing is started."""
+
+        def look() -> dict[str, Any]:
+            layout, called, held = registry.find(path, name, document)
+            assert layout.tex is not None
+            try:
+                found = layout.tex.relative_to(layout.root).as_posix()
+            except ValueError:
+                found = layout.tex.name
+            return {
+                "path": registry.shown(layout.root),
+                "document": found,
+                "name": called,
+                "existing": hub.describe(held) if held is not None else None,
+                # What replacing the one there would change. A name the link
+                # does not give is not a name to change to.
+                "differs": {
+                    "document": held is not None and held.document != layout.tex,
+                    "name": held is not None and bool((name or "").strip()) and held.name != called,
+                },
+            }
+
+        return await asyncio.to_thread(look)
+
     @app.post("/api/workspaces", status_code=201)
     async def create_workspace(body: WorkspaceCreate) -> dict[str, Any]:
-        workspace = await asyncio.to_thread(registry.create, body.path, body.name, body.document)
+        if body.replace:
+            # The one being replaced is stopped first: it has the old document open.
+            _, _, held = await asyncio.to_thread(registry.find, body.path, body.name, body.document)
+            if held is not None:
+                if hub.busy(held.id):
+                    raise WorkspaceError(
+                        "busy", "The agent is at work in it. Wait for it, or stop it there.", 409
+                    )
+                await hub.close(held.id)
+        workspace = await asyncio.to_thread(
+            registry.create, body.path, body.name, body.document, body.replace
+        )
         return {"workspace": hub.describe(workspace)}
 
     @app.post("/api/workspaces/example")
@@ -554,9 +669,17 @@ def create_hub(hub: Hub) -> FastAPI:
 
     @app.patch("/api/workspaces/{workspace_id}")
     async def change_workspace(workspace_id: str, body: WorkspaceChange) -> dict[str, Any]:
-        if body.name is None and body.putAway is None:
-            raise WorkspaceError("nothing", "Give a name, or say whether it is put away.")
+        if body.name is None and body.putAway is None and body.document is None:
+            raise WorkspaceError("nothing", "Give a name, a document, or say whether it is put away.")
         workspace = registry.get(workspace_id)
+        if body.document is not None:
+            if hub.busy(workspace_id):
+                raise WorkspaceError(
+                    "busy", "The agent is at work in it. Wait for it, or stop it there.", 409
+                )
+            # Stopped, to be started on the other document when next asked for.
+            await hub.close(workspace_id)
+            workspace = await asyncio.to_thread(registry.retarget, workspace_id, body.document)
         if body.name is not None:
             workspace = registry.rename(workspace_id, body.name)
         if body.putAway is not None:
@@ -569,6 +692,15 @@ def create_hub(hub: Hub) -> FastAPI:
                 await hub.close(workspace_id)
             workspace = registry.put_away(workspace_id, body.putAway)
         return {"workspace": hub.describe(workspace)}
+
+    @app.get("/api/workspaces/{workspace_id}/documents")
+    async def workspace_documents(workspace_id: str) -> dict[str, Any]:
+        """The documents of its project, to make it the workspace of another."""
+        workspace = registry.get(workspace_id)
+        return {
+            "current": hub.describe(workspace)["document"],
+            "documents": await asyncio.to_thread(registry.documents, workspace_id),
+        }
 
     @app.delete("/api/workspaces/{workspace_id}")
     async def forget_workspace(workspace_id: str) -> dict[str, Any]:

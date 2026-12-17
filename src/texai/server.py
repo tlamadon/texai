@@ -23,7 +23,7 @@ from fastapi.responses import (
 )
 from fastapi.staticfiles import StaticFiles
 
-from . import __version__
+from . import __version__, context
 from .agent import AgentSession, AgentUnavailable, default_model
 from .access import MANIFEST_PATH, PUBLIC_PATHS, Access
 from .account import InvalidCode, SignInFailed, described, remember_made_here, the_account
@@ -70,6 +70,7 @@ from .models import (
     SyncMode,
     AgentSettings,
     ChatRequest,
+    ContextAdd,
     CommentRequest,
     CommitRequest,
     CompleteRequest,
@@ -215,6 +216,7 @@ def create_app(
     access: Access | None = None,
     guarded: bool = True,
     workspace: Callable[[], dict[str, Any]] | None = None,
+    context_limit: Path | None = None,
 ) -> FastAPI:
     """Build the application for one review session.
 
@@ -229,6 +231,9 @@ def create_app(
     workspace and holds the door itself (see texai.hub). ``workspace`` is then
     what the page is told of the workspace it is: its name, and the way back
     to the list. Asked each time, since a workspace can be renamed while open.
+    ``context_limit`` is the directory a context folder must be under to be
+    added from the page (see texai.context): the one ``texai serve`` was
+    started on. Without one, any folder of the machine may be.
     """
     # texai's own state is not the project's: git is told to leave it alone,
     # by the directory itself, so that no Commit (and no project kept in step
@@ -915,6 +920,47 @@ def create_app(
             return await apply_update(update_check, restart, lambda: controller.busy)
         except UpdateRefused as exc:
             raise _error(exc.status, exc.code, str(exc)) from exc
+
+    # ------------------------------------------------------ context folders
+
+    def context_listing() -> dict[str, Any]:
+        return {
+            "folders": [folder.as_dict() for folder in context.folders(config.root)],
+            "limit": str(context_limit) if context_limit is not None else None,
+        }
+
+    async def context_changed() -> dict[str, Any]:
+        # What the agent may read is fixed when its session opens.
+        await controller.reopen_agent()
+        listing = context_listing()
+        bus.publish("context_folders", **listing)
+        return listing
+
+    @app.get("/api/context")
+    async def list_context() -> dict[str, Any]:
+        return context_listing()
+
+    @app.post("/api/context")
+    async def add_context(request: ContextAdd) -> dict[str, Any]:
+        if controller.busy:
+            raise _error(409, "agent_busy", "The agent is at work. Add the folder when it is done.")
+        try:
+            await asyncio.to_thread(
+                context.add, config.root, request.path, request.name, context_limit
+            )
+        except context.ContextError as exc:
+            raise _error(exc.status, exc.code, str(exc)) from exc
+        return await context_changed()
+
+    @app.delete("/api/context/{name}")
+    async def remove_context(name: str) -> dict[str, Any]:
+        if controller.busy:
+            raise _error(409, "agent_busy", "The agent is at work. Remove the folder when it is done.")
+        try:
+            context.remove(config.root, name)
+        except context.ContextError as exc:
+            raise _error(exc.status, exc.code, str(exc)) from exc
+        return await context_changed()
 
     @app.post("/api/agent/settings")
     async def set_agent_settings(request: AgentSettings) -> dict[str, Any]:

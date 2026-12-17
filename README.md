@@ -1747,6 +1747,73 @@ There is no page for those yet; edit the file.
 One directory is one workspace, so a paper and the talk beside it in the same
 directory cannot both be opened this way yet (see *Not built yet*).
 
+### A link to a document
+
+A document under the server's directory can be asked for by address:
+
+```
+http://127.0.0.1:8765/open?path=papers/wages&name=Wage%20paper
+http://127.0.0.1:8765/open?path=talks/2026&document=job-talk.tex
+```
+
+`path` is the document's directory or the `.tex` itself, from the server's
+directory down or whole; `document` names the `.tex` where a directory holds
+several; `name` is what the workspace is called. Following the link makes
+nothing: the page of workspaces shows what it would open and asks. Where the
+directory is not a workspace, **Make the workspace**. Where it is one, **Open
+it**; and where the link asks for another document or another name than the
+one it has, **Replace it** as well, which keeps the workspace's address, stops
+the old one, and deletes no file.
+
+This is for an agent working elsewhere on the same machine, in a terminal say,
+to hand over what it has just written. It is told how at `/agent-skill`, which
+is written for the address it is asked at and can be kept as a skill:
+
+```sh
+mkdir -p ~/.claude/skills/texai-open
+curl -s http://127.0.0.1:8765/agent-skill > ~/.claude/skills/texai-open/SKILL.md
+```
+
+`/agent-skill` is given without the access token, and then leaves out where
+the server's directory is; the link itself is behind the sign-in like
+everything else.
+
+### Another document of the same project
+
+A workspace is of one document, and its project may hold others: the talk
+beside the paper, a response to referees. **Settings → This project →
+Document** lists every `.tex` with a `\documentclass` in the project's
+directory and three levels below it, and choosing one makes the workspace the
+workspace of that document. The workspace is stopped and the page reloads on
+the other document; its address, its conversation and its context folders
+stay, since they belong to the project. It is refused while the agent is at
+work. A `build_cmd`, `build_dir` or `pdf` set by hand for the old document is
+dropped with it.
+
+### Context folders
+
+What a document draws on is often not in its project: a library of papers
+shared by every project, the repository of code that made its tables.
+**Settings → Context folders** gives the project such a folder, by its path,
+under a short name taken from the folder's own.
+
+- The agent can search and read it, and is told it is there. It cannot write
+  to it: with Claude a write outside the project is refused before it happens;
+  Codex's sandbox already confines writes to the project.
+- A file in one is named `~name/path`, wherever a project file can be:
+  `%@src ~code/estimate.py:120-145`, the target of `add_source`, or
+  `read_paper("~library/card2018.pdf")`. The Peek tab opens it like any other
+  source. Hidden files in it stay out of reach.
+- A paper named by its bib key, `@card2018`, is looked for in the project's
+  `papers/` first, then as `card2018.pdf` at the top of each context folder or
+  in its `papers/`.
+
+They are kept in `.texai/context.json`, per project and outside git, since
+where a folder is differs between machines. Under `texai serve` a folder must
+be under the directory the server was started on, as a workspace must; with
+`texai main.tex` it may be anywhere on the machine. Adding or removing one
+reopens the agent's session, and the conversation carries on.
+
 ### From another browser, or a phone
 
 On its own `texai serve` listens on `127.0.0.1` and asks nobody who they are.

@@ -497,8 +497,22 @@
           until the agent is done, its changes are accepted, and the files have been left alone a little while.</p>
       </section>
 
+      <section id="settings-context">
+        <h3>Context folders</h3>
+        <ul id="context-list" class="context-list" hidden></ul>
+        <form id="context-form" class="context-form">
+          <input id="context-path" type="text" autocomplete="off" spellcheck="false"
+                 aria-label="The path of a folder to add">
+          <button type="submit">Add folder</button>
+        </form>
+        <p id="context-note" class="setting-note"></p>
+      </section>
+
       <section>
         <h3>This project</h3>
+        <label class="setting-row" id="settings-document-row" hidden><span>Document</span>
+          <select id="settings-document"
+                  title="Make this the workspace of another document in its project. The conversation carries on."></select></label>
         <dl id="settings-project" class="setting-facts"></dl>
       </section>
     </div>

@@ -344,6 +344,25 @@ body.home { font-size: 14px; }
 .overleaf-busy { color: var(--muted); }
 .overleaf-busy[hidden] { display: none; }
 
+/* ---------------- a link to a document ---------------- */
+
+.link-what {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 4px 14px;
+  margin: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--panel-border);
+  border-radius: 6px;
+}
+.link-what dt { color: var(--muted); }
+.link-what dd { margin: 0; overflow-wrap: anywhere; }
+.link-note { margin: 12px 0 0; color: var(--muted); }
+.link-note strong { color: var(--fg); font-weight: 600; }
+.link-note a { color: var(--accent); }
+.link-docs { margin: 10px 0 0; padding: 0; list-style: none; overflow-y: auto; }
+.link .overleaf-foot { flex-wrap: wrap; }
+
 /* ---------------- a phone ---------------- */
 
 @media (max-width: 560px) {
